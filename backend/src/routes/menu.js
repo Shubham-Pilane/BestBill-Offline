@@ -110,7 +110,7 @@ router.get('/categories', auth, async (req, res) => {
   try {
     const menuNum = parseInt(req.query.menu_number) || 1;
     const categories = await db.query(
-      'SELECT * FROM categories WHERE hotel_id = $1 AND COALESCE(menu_number, 1) = $2 AND is_deleted = 0 ORDER BY name ASC',
+      'SELECT * FROM categories WHERE hotel_id = $1 AND COALESCE(menu_number, 1) = $2 AND COALESCE(is_deleted, 0) = 0 ORDER BY name ASC',
       [req.user.hotel_id, menuNum]
     );
     res.json(categories.rows);
@@ -196,7 +196,7 @@ router.get('/items', auth, async (req, res) => {
       SELECT mi.*, c.name as category_name, c.marathi_name as category_marathi_name
       FROM menu_items mi 
       JOIN categories c ON mi.category_id = c.id 
-      WHERE mi.hotel_id = $1 AND COALESCE(mi.menu_number, 1) = $2 AND mi.is_deleted = 0
+      WHERE mi.hotel_id = $1 AND COALESCE(mi.menu_number, 1) = $2 AND COALESCE(mi.is_deleted, 0) = 0
     `;
     const params = [req.user.hotel_id, menuNum];
 
@@ -223,7 +223,7 @@ router.get('/items', auth, async (req, res) => {
       SELECT COUNT(*) AS count
       FROM menu_items mi 
       JOIN categories c ON mi.category_id = c.id 
-      WHERE mi.hotel_id = $1 AND COALESCE(mi.menu_number, 1) = $2 AND mi.is_deleted = 0
+      WHERE mi.hotel_id = $1 AND COALESCE(mi.menu_number, 1) = $2 AND COALESCE(mi.is_deleted, 0) = 0
     `;
     const countParams = [req.user.hotel_id, menuNum];
     if (search) {

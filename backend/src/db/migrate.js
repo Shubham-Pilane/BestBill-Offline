@@ -300,19 +300,32 @@ const syncSchema = async () => {
 
         // 3. Schema Evolution (Column Checks)
         const migrations = [
+            "ALTER TABLE users ADD COLUMN IF NOT EXISTS hotel_id INTEGER",
             "ALTER TABLE users ADD COLUMN IF NOT EXISTS app_language VARCHAR(20) DEFAULT 'en'",
             "ALTER TABLE users ADD COLUMN IF NOT EXISTS print_lang_kot VARCHAR(20) DEFAULT 'en'",
             "ALTER TABLE users ADD COLUMN IF NOT EXISTS print_lang_bill VARCHAR(20) DEFAULT 'en'",
+            "ALTER TABLE categories ADD COLUMN IF NOT EXISTS hotel_id INTEGER REFERENCES hotels(id) ON DELETE CASCADE",
+            "ALTER TABLE categories ADD COLUMN IF NOT EXISTS marathi_name VARCHAR(255)",
             "ALTER TABLE menu_items ADD COLUMN IF NOT EXISTS marathi_name VARCHAR(255)",
+            "ALTER TABLE menu_items ADD COLUMN IF NOT EXISTS is_available BOOLEAN DEFAULT true",
+            "ALTER TABLE menu_items ADD COLUMN IF NOT EXISTS description TEXT",
             "ALTER TABLE order_items ADD COLUMN IF NOT EXISTS printed_quantity INTEGER DEFAULT 0",
             "ALTER TABLE order_items ADD COLUMN IF NOT EXISTS max_quantity INTEGER DEFAULT 0",
             "UPDATE order_items SET max_quantity = quantity WHERE max_quantity IS NULL OR max_quantity = 0",
-            "WITH duplicates AS (SELECT id, ROW_NUMBER() OVER (PARTITION BY order_id, menu_item_id ORDER BY created_at) as rn FROM order_items) DELETE FROM order_items WHERE id IN (SELECT id FROM duplicates WHERE rn > 1)",
-            "ALTER TABLE order_items ADD CONSTRAINT unique_order_item UNIQUE (order_id, menu_item_id)",
+            "WITH duplicates AS (SELECT id, ROW_NUMBER() OVER (PARTITION BY order_id, menu_item_id ORDER BY created_at) as rn FROM order_items WHERE menu_item_id IS NOT NULL) DELETE FROM order_items WHERE id IN (SELECT id FROM duplicates WHERE rn > 1)",
             "ALTER TABLE users ADD COLUMN IF NOT EXISTS role VARCHAR(20) DEFAULT 'owner'",
+            "ALTER TABLE hotels ADD COLUMN IF NOT EXISTS owner_id INTEGER",
+            "ALTER TABLE hotels ADD COLUMN IF NOT EXISTS phone VARCHAR(20)",
+            "ALTER TABLE hotels ADD COLUMN IF NOT EXISTS location TEXT",
+            "ALTER TABLE hotels ADD COLUMN IF NOT EXISTS logo_url TEXT",
+            "ALTER TABLE hotels ADD COLUMN IF NOT EXISTS upi_id VARCHAR(255)",
+            "ALTER TABLE hotels ADD COLUMN IF NOT EXISTS subscription_amount DECIMAL(10,2) DEFAULT 0",
+            "ALTER TABLE hotels ADD COLUMN IF NOT EXISTS subscription_valid_until TIMESTAMP",
             "ALTER TABLE hotels ADD COLUMN IF NOT EXISTS gst_percentage DECIMAL(5,2) DEFAULT 5",
             "ALTER TABLE hotels ADD COLUMN IF NOT EXISTS is_service_stopped BOOLEAN DEFAULT false",
             "ALTER TABLE hotels ADD COLUMN IF NOT EXISTS printer_size VARCHAR(10) DEFAULT '80mm'",
+            "ALTER TABLE tables ADD COLUMN IF NOT EXISTS capacity INTEGER DEFAULT 4",
+            "ALTER TABLE tables ADD COLUMN IF NOT EXISTS status VARCHAR(20) DEFAULT 'available'",
             "ALTER TABLE tables ADD COLUMN IF NOT EXISTS floor VARCHAR(50) DEFAULT 'Floor 1'",
             "ALTER TABLE orders ADD COLUMN IF NOT EXISTS room_id INTEGER REFERENCES rooms(id) ON DELETE CASCADE",
             "ALTER TABLE orders ADD COLUMN IF NOT EXISTS owner_message TEXT",
@@ -324,6 +337,8 @@ const syncSchema = async () => {
             "ALTER TABLE rooms ADD COLUMN IF NOT EXISTS booking_days INTEGER",
             "ALTER TABLE rooms ADD COLUMN IF NOT EXISTS total_cost DECIMAL(10,2)",
             "ALTER TABLE rooms ADD COLUMN IF NOT EXISTS check_in_date TIMESTAMP",
+            "ALTER TABLE bills ADD COLUMN IF NOT EXISTS discount_percentage DECIMAL(5,2) DEFAULT 0",
+            "ALTER TABLE bills ADD COLUMN IF NOT EXISTS is_paid BOOLEAN DEFAULT false",
             "ALTER TABLE bills ADD COLUMN IF NOT EXISTS payment_method VARCHAR(20)",
             "ALTER TABLE menu_items ADD COLUMN IF NOT EXISTS hotel_id INTEGER REFERENCES hotels(id) ON DELETE CASCADE",
             "ALTER TABLE menu_items ADD COLUMN IF NOT EXISTS master_id INTEGER REFERENCES master_menu(id) ON DELETE SET NULL",
@@ -373,10 +388,16 @@ const syncSchema = async () => {
             
             // 4. Critical Unique Indexes (for ON CONFLICT logic)
             "CREATE UNIQUE INDEX IF NOT EXISTS unique_active_table_order ON orders (table_id) WHERE status = 'active' AND table_id IS NOT NULL",
-            "CREATE UNIQUE INDEX IF NOT EXISTS unique_active_room_order ON orders (room_id) WHERE status = 'active' AND room_id IS NOT NULL",
-            "ALTER TABLE tables DROP CONSTRAINT IF EXISTS tables_hotel_id_table_number_key",
-            "ALTER TABLE tables ADD CONSTRAINT tables_hotel_id_floor_table_number_key UNIQUE (hotel_id, floor, table_number)"
+            "CREATE UNIQUE INDEX IF NOT EXISTS unique_active_room_order ON orders (room_id) WHERE status = 'active' AND room_id IS NOT NULL"
         ];
+
+        if (!db.sqliteDb) {
+            migrations.push(
+                "ALTER TABLE order_items ADD CONSTRAINT unique_order_item UNIQUE (order_id, menu_item_id)",
+                "ALTER TABLE tables DROP CONSTRAINT IF EXISTS tables_hotel_id_table_number_key",
+                "ALTER TABLE tables ADD CONSTRAINT tables_hotel_id_floor_table_number_key UNIQUE (hotel_id, floor, table_number)"
+            );
+        }
 
         for (const q of migrations) {
             try {
@@ -438,7 +459,7 @@ const syncSchema = async () => {
             }
         }
 
-        // 5. Special SQLite Migration for ensuring columns
+        // 5. Special SQLite Migration for ensuring ALL columns, legacy constraints & defaults
         if (db.sqliteDb) {
             try {
                 db.sqliteDb.exec(`
@@ -462,59 +483,252 @@ const syncSchema = async () => {
                     )
                 `);
 
-                const tableCols = db.sqliteDb.prepare("PRAGMA table_info(tables)").all().map(c => c.name);
-                if (!tableCols.includes('menu_number')) {
-                    db.sqliteDb.exec('ALTER TABLE tables ADD COLUMN menu_number INTEGER DEFAULT 1');
-                    console.log('[MIGRATION] Added menu_number column to tables');
-                }
-                const catCols = db.sqliteDb.prepare("PRAGMA table_info(categories)").all().map(c => c.name);
-                if (!catCols.includes('menu_number')) {
-                    db.sqliteDb.exec('ALTER TABLE categories ADD COLUMN menu_number INTEGER DEFAULT 1');
-                    console.log('[MIGRATION] Added menu_number column to categories');
-                }
-                const itemCols = db.sqliteDb.prepare("PRAGMA table_info(menu_items)").all().map(c => c.name);
-                if (!itemCols.includes('menu_number')) {
-                    db.sqliteDb.exec('ALTER TABLE menu_items ADD COLUMN menu_number INTEGER DEFAULT 1');
-                    console.log('[MIGRATION] Added menu_number column to menu_items');
-                }
-                if (!itemCols.includes('item_number')) {
-                    db.sqliteDb.exec('ALTER TABLE menu_items ADD COLUMN item_number INTEGER');
-                    console.log('[MIGRATION] Added item_number column to menu_items');
-                }
-                const orderItemCols = db.sqliteDb.prepare("PRAGMA table_info(order_items)").all().map(c => c.name);
-                if (!orderItemCols.includes('notes')) {
-                    db.sqliteDb.exec("ALTER TABLE order_items ADD COLUMN notes TEXT DEFAULT ''");
-                    console.log('[MIGRATION] Added notes column to order_items');
-                }
-                if (!orderItemCols.includes('sequence')) {
-                    db.sqliteDb.exec('ALTER TABLE order_items ADD COLUMN sequence INTEGER DEFAULT 0');
-                    console.log('[MIGRATION] Added sequence column to order_items');
+                // Comprehensive table -> required columns audit for any legacy DB upgrade
+                const sqliteRequiredColumns = {
+                    users: [
+                        ['role', "TEXT DEFAULT 'owner'"],
+                        ['hotel_id', 'INTEGER'],
+                        ['app_language', "TEXT DEFAULT 'en'"],
+                        ['print_lang_kot', "TEXT DEFAULT 'en'"],
+                        ['print_lang_bill', "TEXT DEFAULT 'en'"]
+                    ],
+                    hotels: [
+                        ['owner_id', 'INTEGER'],
+                        ['phone', 'TEXT'],
+                        ['location', 'TEXT'],
+                        ['logo_url', 'TEXT'],
+                        ['upi_id', 'TEXT'],
+                        ['subscription_amount', 'NUMERIC DEFAULT 0'],
+                        ['subscription_valid_until', 'TIMESTAMP'],
+                        ['gst_percentage', 'NUMERIC DEFAULT 5'],
+                        ['cgst_percentage', 'NUMERIC DEFAULT 0'],
+                        ['sgst_percentage', 'NUMERIC DEFAULT 0'],
+                        ['is_service_stopped', 'BOOLEAN DEFAULT 0'],
+                        ['printer_size', "TEXT DEFAULT '80mm'"],
+                        ['billing_method', "TEXT DEFAULT 'qz'"],
+                        ['fssai_number', 'TEXT'],
+                        ['email', 'TEXT'],
+                        ['allow_negative_stock', 'BOOLEAN DEFAULT 0']
+                    ],
+                    categories: [
+                        ['hotel_id', 'INTEGER'],
+                        ['marathi_name', 'TEXT'],
+                        ['is_deleted', 'BOOLEAN DEFAULT 0'],
+                        ['menu_number', 'INTEGER DEFAULT 1']
+                    ],
+                    menu_items: [
+                        ['hotel_id', 'INTEGER'],
+                        ['master_id', 'INTEGER'],
+                        ['category_id', 'INTEGER'],
+                        ['price', 'NUMERIC DEFAULT 0'],
+                        ['description', 'TEXT'],
+                        ['is_available', 'BOOLEAN DEFAULT 1'],
+                        ['marathi_name', 'TEXT'],
+                        ['is_deleted', 'BOOLEAN DEFAULT 0'],
+                        ['lang', "TEXT DEFAULT 'en'"],
+                        ['is_pinned', 'BOOLEAN DEFAULT 0'],
+                        ['menu_number', 'INTEGER DEFAULT 1'],
+                        ['item_number', 'INTEGER']
+                    ],
+                    rooms: [
+                        ['hotel_id', 'INTEGER'],
+                        ['room_name', 'TEXT'],
+                        ['floor', "TEXT DEFAULT 'Floor 1'"],
+                        ['status', "TEXT DEFAULT 'available'"],
+                        ['guest_name', 'TEXT'],
+                        ['guest_phone', 'TEXT'],
+                        ['booking_days', 'INTEGER'],
+                        ['total_cost', 'NUMERIC'],
+                        ['check_in_date', 'TIMESTAMP']
+                    ],
+                    tables: [
+                        ['hotel_id', 'INTEGER'],
+                        ['capacity', 'INTEGER DEFAULT 4'],
+                        ['status', "TEXT DEFAULT 'available'"],
+                        ['floor', "TEXT DEFAULT 'Floor 1'"],
+                        ['menu_number', 'INTEGER DEFAULT 1']
+                    ],
+                    orders: [
+                        ['table_id', 'INTEGER'],
+                        ['room_id', 'INTEGER'],
+                        ['status', "TEXT DEFAULT 'active'"],
+                        ['owner_message', 'TEXT'],
+                        ['guest_note', 'TEXT'],
+                        ['is_delivered', 'BOOLEAN DEFAULT 0'],
+                        ['source', "TEXT DEFAULT 'admin'"],
+                        ['is_prepared', 'BOOLEAN DEFAULT 0'],
+                        ['waiter_name', 'TEXT'],
+                        ['kot_sent_at', 'TIMESTAMP']
+                    ],
+                    bills: [
+                        ['order_id', 'INTEGER'],
+                        ['total_amount', 'NUMERIC DEFAULT 0'],
+                        ['gst', 'NUMERIC DEFAULT 0'],
+                        ['cgst', 'NUMERIC DEFAULT 0'],
+                        ['sgst', 'NUMERIC DEFAULT 0'],
+                        ['round_off', 'NUMERIC DEFAULT 0'],
+                        ['final_amount', 'NUMERIC DEFAULT 0'],
+                        ['discount_percentage', 'NUMERIC DEFAULT 0'],
+                        ['discount_type', "TEXT DEFAULT 'percentage'"],
+                        ['discount_amount', 'NUMERIC DEFAULT 0'],
+                        ['cash_amount', 'NUMERIC DEFAULT 0'],
+                        ['online_amount', 'NUMERIC DEFAULT 0'],
+                        ['is_paid', 'BOOLEAN DEFAULT 0'],
+                        ['payment_method', 'TEXT'],
+                        ['notes', "TEXT DEFAULT ''"],
+                        ['bill_number', 'INTEGER']
+                    ],
+                    order_items: [
+                        ['order_id', 'INTEGER'],
+                        ['menu_item_id', 'INTEGER'],
+                        ['quantity', 'INTEGER DEFAULT 1'],
+                        ['printed_quantity', 'INTEGER DEFAULT 0'],
+                        ['max_quantity', 'INTEGER DEFAULT 0'],
+                        ['is_manual', 'BOOLEAN DEFAULT 0'],
+                        ['custom_name', 'TEXT'],
+                        ['custom_price', 'NUMERIC'],
+                        ['notes', "TEXT DEFAULT ''"],
+                        ['sequence', 'INTEGER DEFAULT 0']
+                    ],
+                    credits: [
+                        ['hotel_id', 'INTEGER'],
+                        ['bill_id', 'INTEGER'],
+                        ['party_type', "TEXT DEFAULT 'customer'"],
+                        ['vendor_id', 'INTEGER'],
+                        ['customer_name', 'TEXT'],
+                        ['customer_phone', 'TEXT'],
+                        ['amount', 'NUMERIC DEFAULT 0'],
+                        ['paid_amount', 'NUMERIC DEFAULT 0'],
+                        ['status', "TEXT DEFAULT 'pending'"],
+                        ['settled_at', 'TIMESTAMP'],
+                        ['settlement_payment_method', 'TEXT'],
+                        ['updated_at', 'TIMESTAMP']
+                    ],
+                    expenses: [
+                        ['hotel_id', 'INTEGER'],
+                        ['title', "TEXT DEFAULT ''"],
+                        ['description', 'TEXT'],
+                        ['amount', 'NUMERIC DEFAULT 0'],
+                        ['expense_date', 'TIMESTAMP'],
+                        ['category', "TEXT DEFAULT 'General'"],
+                        ['payment_method', "TEXT DEFAULT 'Cash'"],
+                        ['created_by', 'TEXT'],
+                        ['expense_type', "TEXT DEFAULT 'general'"],
+                        ['vendor_id', 'INTEGER'],
+                        ['vendor_name', 'TEXT'],
+                        ['vendor_phone', 'TEXT'],
+                        ['staff_name', 'TEXT'],
+                        ['salary_month', 'TEXT']
+                    ],
+                    cancelled_orders: [
+                        ['hotel_id', 'INTEGER'],
+                        ['order_number', 'TEXT'],
+                        ['table_id', 'INTEGER'],
+                        ['table_number', 'TEXT'],
+                        ['floor', 'TEXT'],
+                        ['cancel_date', 'TIMESTAMP'],
+                        ['cancelled_by', 'TEXT'],
+                        ['items_json', 'TEXT'],
+                        ['total_quantity', 'INTEGER DEFAULT 0'],
+                        ['total_amount', 'NUMERIC DEFAULT 0'],
+                        ['cancellation_reason', 'TEXT'],
+                        ['kot_status', "TEXT DEFAULT 'Not Printed'"],
+                        ['billing_status', "TEXT DEFAULT 'Not Settled'"]
+                    ]
+                };
+
+                for (const [tableName, requiredCols] of Object.entries(sqliteRequiredColumns)) {
+                    const existingCols = db.sqliteDb.prepare(`PRAGMA table_info(${tableName})`).all().map(c => c.name);
+                    if (existingCols.length === 0) continue;
+                    for (const [colName, colDef] of requiredCols) {
+                        if (!existingCols.includes(colName)) {
+                            db.sqliteDb.exec(`ALTER TABLE ${tableName} ADD COLUMN ${colName} ${colDef}`);
+                            console.log(`[MIGRATION] Added ${colName} column to ${tableName}`);
+                        }
+                    }
                 }
 
-                const billCols = db.sqliteDb.prepare("PRAGMA table_info(bills)").all().map(c => c.name);
-                if (!billCols.includes('notes')) {
-                    db.sqliteDb.exec("ALTER TABLE bills ADD COLUMN notes TEXT DEFAULT ''");
-                    console.log('[MIGRATION] Added notes column to bills');
+                // Upgrade legacy `tables` UNIQUE (hotel_id, table_number) -> UNIQUE (hotel_id, floor, table_number)
+                try {
+                    const tablesMeta = db.sqliteDb.prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name='tables'").get();
+                    const rawTablesSql = (tablesMeta?.sql || '').replace(/\s+/g, ' ');
+                    if (
+                        rawTablesSql &&
+                        /unique\s*\(\s*hotel_id\s*,\s*table_number\s*\)/i.test(rawTablesSql) &&
+                        !/hotel_id\s*,\s*floor\s*,\s*table_number/i.test(rawTablesSql)
+                    ) {
+                        console.log('[MIGRATION] Rebuilding legacy tables schema to allow same table numbers across floors...');
+                        db.sqliteDb.exec('PRAGMA foreign_keys = OFF');
+                        db.sqliteDb.exec('BEGIN TRANSACTION');
+                        db.sqliteDb.exec('DROP TABLE IF EXISTS tables_new');
+                        db.sqliteDb.exec(`
+                            CREATE TABLE tables_new (
+                                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                                hotel_id INTEGER REFERENCES hotels(id) ON DELETE CASCADE,
+                                table_number TEXT NOT NULL,
+                                capacity INTEGER DEFAULT 4,
+                                status TEXT DEFAULT 'available',
+                                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                                floor TEXT DEFAULT 'Floor 1',
+                                menu_number INTEGER DEFAULT 1,
+                                UNIQUE (hotel_id, floor, table_number)
+                            )
+                        `);
+                        db.sqliteDb.exec(`
+                            INSERT INTO tables_new (id, hotel_id, table_number, capacity, status, created_at, floor, menu_number)
+                            SELECT id, hotel_id, table_number, COALESCE(capacity, 4), COALESCE(status, 'available'), created_at, COALESCE(NULLIF(floor, ''), 'Floor 1'), COALESCE(menu_number, 1)
+                            FROM tables
+                        `);
+                        db.sqliteDb.exec('DROP TABLE tables');
+                        db.sqliteDb.exec('ALTER TABLE tables_new RENAME TO tables');
+                        db.sqliteDb.exec('CREATE INDEX IF NOT EXISTS idx_tables_hotel_id ON tables(hotel_id)');
+                        db.sqliteDb.exec('COMMIT');
+                        db.sqliteDb.exec('PRAGMA foreign_keys = ON');
+                    }
+                } catch (tableRebuildErr) {
+                    try { db.sqliteDb.exec('ROLLBACK'); } catch (_) {}
+                    db.sqliteDb.exec('PRAGMA foreign_keys = ON');
+                    console.warn('[MIGRATION] Tables constraint upgrade note:', tableRebuildErr.message);
                 }
-                if (!billCols.includes('cash_amount')) {
-                    db.sqliteDb.exec("ALTER TABLE bills ADD COLUMN cash_amount REAL DEFAULT 0");
-                    console.log('[MIGRATION] Added cash_amount column to bills');
-                }
-                if (!billCols.includes('online_amount')) {
-                    db.sqliteDb.exec("ALTER TABLE bills ADD COLUMN online_amount REAL DEFAULT 0");
-                    console.log('[MIGRATION] Added online_amount column to bills');
-                }
-                if (!billCols.includes('discount_type')) {
-                    db.sqliteDb.exec("ALTER TABLE bills ADD COLUMN discount_type TEXT DEFAULT 'percentage'");
-                    console.log('[MIGRATION] Added discount_type column to bills');
-                }
-                if (!billCols.includes('discount_amount')) {
-                    db.sqliteDb.exec("ALTER TABLE bills ADD COLUMN discount_amount REAL DEFAULT 0");
-                    console.log('[MIGRATION] Added discount_amount column to bills');
-                }
-                if (!billCols.includes('bill_number')) {
-                    db.sqliteDb.exec("ALTER TABLE bills ADD COLUMN bill_number INTEGER");
-                    console.log('[MIGRATION] Added bill_number column to bills');
+
+                // Normalize legacy NULL values on newly added columns so WHERE clauses match cleanly
+                try {
+                    db.sqliteDb.exec(`
+                        UPDATE categories SET is_deleted = 0 WHERE is_deleted IS NULL;
+                        UPDATE categories SET menu_number = 1 WHERE menu_number IS NULL;
+                        UPDATE menu_items SET is_deleted = 0 WHERE is_deleted IS NULL;
+                        UPDATE menu_items SET menu_number = 1 WHERE menu_number IS NULL;
+                        UPDATE menu_items SET is_available = 1 WHERE is_available IS NULL;
+                        UPDATE menu_items SET is_pinned = 0 WHERE is_pinned IS NULL;
+                        UPDATE menu_items SET hotel_id = (SELECT hotel_id FROM categories WHERE categories.id = menu_items.category_id) WHERE hotel_id IS NULL;
+                        UPDATE menu_items SET hotel_id = (SELECT id FROM hotels ORDER BY id ASC LIMIT 1) WHERE hotel_id IS NULL;
+                        UPDATE categories SET hotel_id = (SELECT id FROM hotels ORDER BY id ASC LIMIT 1) WHERE hotel_id IS NULL;
+                        UPDATE tables SET floor = 'Floor 1' WHERE floor IS NULL OR floor = '';
+                        UPDATE tables SET menu_number = 1 WHERE menu_number IS NULL;
+                        UPDATE tables SET capacity = 4 WHERE capacity IS NULL;
+                        UPDATE tables SET status = 'available' WHERE status IS NULL;
+                        UPDATE users SET app_language = 'en' WHERE app_language IS NULL;
+                        UPDATE users SET print_lang_kot = 'en' WHERE print_lang_kot IS NULL;
+                        UPDATE users SET print_lang_bill = 'en' WHERE print_lang_bill IS NULL;
+                        UPDATE bills SET cgst = 0 WHERE cgst IS NULL;
+                        UPDATE bills SET sgst = 0 WHERE sgst IS NULL;
+                        UPDATE bills SET round_off = 0 WHERE round_off IS NULL;
+                        UPDATE bills SET discount_type = 'percentage' WHERE discount_type IS NULL;
+                        UPDATE bills SET discount_amount = 0 WHERE discount_amount IS NULL;
+                        UPDATE bills SET notes = '' WHERE notes IS NULL;
+                        UPDATE order_items SET printed_quantity = 0 WHERE printed_quantity IS NULL;
+                        UPDATE order_items SET max_quantity = quantity WHERE max_quantity IS NULL OR max_quantity = 0;
+                        UPDATE order_items SET notes = '' WHERE notes IS NULL;
+                        UPDATE order_items SET is_manual = 0 WHERE is_manual IS NULL;
+                        UPDATE credits SET paid_amount = 0 WHERE paid_amount IS NULL;
+                        UPDATE expenses SET expense_type = 'general' WHERE expense_type IS NULL;
+                    `);
+                    const hotelCols = db.sqliteDb.prepare("PRAGMA table_info(hotels)").all().map(c => c.name);
+                    if (hotelCols.includes('address')) {
+                        db.sqliteDb.exec("UPDATE hotels SET location = address WHERE (location IS NULL OR location = '') AND address IS NOT NULL");
+                    }
+                } catch (normErr) {
+                    console.warn('[MIGRATION] Legacy NULL normalization note:', normErr.message);
                 }
                 try {
                     db.sqliteDb.exec(`

@@ -141,24 +141,31 @@ const Dashboard = () => {
 
   const fetchTables = async (isSilent = false) => {
     try {
-      // Parallel fetch for everything the dashboard needs
-      const [tablesRes, catRes, itemsRes] = await Promise.all([
+      // Fetch tables and menu independently so a partial error never wipes out active tables
+      const [tablesRes, catRes, itemsRes] = await Promise.allSettled([
         api.get('/tables'),
         api.get('/menu/categories'),
         api.get('/menu/items')
       ]);
-      
-      setTables(Array.isArray(tablesRes.data) ? tablesRes.data : []);
-      setMenuData({
-        categories: catRes.data || [],
-        items: itemsRes.data || []
-      });
+
+      if (tablesRes.status === 'fulfilled') {
+        setTables(Array.isArray(tablesRes.value.data) ? tablesRes.value.data : []);
+      } else {
+        console.error('Tables fetch error:', tablesRes.reason);
+        if (!isSilent) {
+          toast.error('Failed to load tables');
+        }
+      }
+
+      setMenuData(prev => ({
+        categories: catRes.status === 'fulfilled' ? (catRes.value.data || []) : prev.categories,
+        items: itemsRes.status === 'fulfilled' ? (itemsRes.value.data || []) : prev.items
+      }));
     } catch (err) {
       console.error('Fetch error:', err);
       if (!isSilent) {
         toast.error('Failed to load dashboard data');
       }
-      setTables([]); 
     } finally {
       setLoading(false);
     }
