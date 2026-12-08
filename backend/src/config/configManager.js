@@ -51,7 +51,8 @@ const defaultConfig = {
   cloudSyncOwnerPassword: "",
   cloudSyncIntervalMinutes: 15,
   lastCloudSyncTime: "",
-  multipleMenuEnabled: false
+  multipleMenuEnabled: false,
+  printFontSize: "medium"
 };
 
 /**

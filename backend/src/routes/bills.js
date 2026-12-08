@@ -369,6 +369,9 @@ router.put('/:id/pay', auth, async (req, res) => {
             'UPDATE bills SET is_paid = true, payment_method = $1, cash_amount = $2, online_amount = $3 WHERE id = $4 RETURNING *',
             [method || 'upi', cashVal, onlineVal, id]
         );
+        if (result.rows[0]?.order_id) {
+          await db.query("UPDATE orders SET status = 'completed' WHERE id = $1", [result.rows[0].order_id]);
+        }
         res.json(result.rows[0]);
     } catch (err) {
         res.status(500).json({ message: 'Update failed' });

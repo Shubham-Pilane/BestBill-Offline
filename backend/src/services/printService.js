@@ -42,6 +42,21 @@ class PrintService {
   }
 
   /**
+   * Resolves print font size ('medium' | 'large') from payload or config.json.
+   */
+  _resolvePrintFontSize(payload) {
+    const raw = payload?.printFontSize;
+    if (raw === 'large' || raw === 'medium') return raw;
+    try {
+      const config = configManager.getConfig();
+      if (config.printFontSize === 'large' || config.printFontSize === 'medium') {
+        return config.printFontSize;
+      }
+    } catch (e) { /* fallback */ }
+    return 'medium';
+  }
+
+  /**
    * Spools a print job to both the local physical printer queue and remote socket clients.
    * @param {number|string} hotelId 
    * @param {object} payload 
@@ -49,33 +64,36 @@ class PrintService {
    */
   emitPrintJob(hotelId, payload) {
     try {
+      const printFontSize = this._resolvePrintFontSize(payload);
+      const enrichedPayload = { ...payload, printFontSize };
+
       // 1. Broadcast over WebSockets (for secondary agents or network dashboards)
       const io = getIO();
       if (io) {
         const roomName = `hotel-${hotelId}`;
-        console.log(`[PRINT SERVICE] Broadcasting print-job (${payload.type}) to socket room: ${roomName}`);
-        io.to(roomName).emit('print-job', payload);
+        console.log(`[PRINT SERVICE] Broadcasting print-job (${enrichedPayload.type}) to socket room: ${roomName}`);
+        io.to(roomName).emit('print-job', enrichedPayload);
       }
 
       // 2. Direct Offline Physical Printing
       // Bypasses network delays and prints instantly to the local thermal printer connected to the host PC!
-      console.log(`[PRINT SERVICE] Spooling physical print job locally: [${payload.type}]`);
-      if (payload.type === 'KOT') {
+      console.log(`[PRINT SERVICE] Spooling physical print job locally: [${enrichedPayload.type}] (font: ${printFontSize})`);
+      if (enrichedPayload.type === 'KOT') {
         // Resolve per-printer paper size from config (kitchen printer)
-        const paperSize = this._resolvePaperSize('kitchen', payload);
-        const charLimit = this._resolveCharLimit('kitchen', payload, paperSize);
-        const binaryBuffer = printFormatter.formatKOT({ ...payload, printerSize: paperSize, charLimit });
+        const paperSize = this._resolvePaperSize('kitchen', enrichedPayload);
+        const charLimit = this._resolveCharLimit('kitchen', enrichedPayload, paperSize);
+        const binaryBuffer = printFormatter.formatKOT({ ...enrichedPayload, printerSize: paperSize, charLimit, printFontSize });
         printerManager.queueJob({ type: 'KOT', payload: binaryBuffer });
-      } else if (payload.type === 'FINAL_BILL') {
+      } else if (enrichedPayload.type === 'FINAL_BILL') {
         // Resolve per-printer paper size from config (billing printer)
-        const paperSize = this._resolvePaperSize('billing', payload);
-        const charLimit = this._resolveCharLimit('billing', payload, paperSize);
-        const binaryBuffer = printFormatter.formatBill({ ...payload, printerSize: paperSize, charLimit });
+        const paperSize = this._resolvePaperSize('billing', enrichedPayload);
+        const charLimit = this._resolveCharLimit('billing', enrichedPayload, paperSize);
+        const binaryBuffer = printFormatter.formatBill({ ...enrichedPayload, printerSize: paperSize, charLimit, printFontSize });
         printerManager.queueJob({ type: 'FINAL_BILL', payload: binaryBuffer });
-      } else if (payload.type === 'CANCEL_ORDER') {
-        const paperSize = this._resolvePaperSize('billing', payload);
-        const charLimit = this._resolveCharLimit('billing', payload, paperSize);
-        const binaryBuffer = printFormatter.formatCancelOrder({ ...payload, printerSize: paperSize, charLimit });
+      } else if (enrichedPayload.type === 'CANCEL_ORDER') {
+        const paperSize = this._resolvePaperSize('billing', enrichedPayload);
+        const charLimit = this._resolveCharLimit('billing', enrichedPayload, paperSize);
+        const binaryBuffer = printFormatter.formatCancelOrder({ ...enrichedPayload, printerSize: paperSize, charLimit, printFontSize });
         printerManager.queueJob({ type: 'CANCEL_ORDER', payload: binaryBuffer });
       }
 

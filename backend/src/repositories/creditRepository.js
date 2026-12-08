@@ -12,10 +12,14 @@ class CreditRepository {
       [hotelId, bill_id || null, party_type, vendor_id || null, customer_name || null, customer_phone || null, amount]
     );
 
-    // 2. Mark corresponding bill as unpaid credit bill if bill_id exists
+    // 2. Mark corresponding bill as unpaid credit bill and complete its order (clearing the table)
     if (bill_id) {
       await q.query(
         `UPDATE bills SET is_paid = false, payment_method = 'credit' WHERE id = $1`,
+        [bill_id]
+      );
+      await q.query(
+        `UPDATE orders SET status = 'completed' WHERE id = (SELECT order_id FROM bills WHERE id = $1)`,
         [bill_id]
       );
     }

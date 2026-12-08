@@ -62,6 +62,9 @@ export const formatTableStringForBill = (rawTableStr, isMarathi = false) => {
  */
 export const createBillPDFDocDefinition = (billData, hotelInfo = {}) => {
   const isMarathi = (typeof window !== 'undefined' && localStorage.getItem('app_language') === 'mr') || billData?.language === 'mr';
+  const printFontSetting = billData?.printFontSize || hotelInfo?.printFontSize || (typeof window !== 'undefined' ? localStorage.getItem('cfg_print_font_size') : 'medium') || 'medium';
+  const isLargePrint = String(printFontSetting).toLowerCase() === 'large';
+  const scaleFs = (pt) => isLargePrint ? Number((pt * 1.25).toFixed(1)) : pt;
   const hotelName = (hotelInfo.hotel_name || hotelInfo.name || 'BESTBILL').toUpperCase();
   const address = hotelInfo.hotel_location || hotelInfo.location || hotelInfo.address || '';
   const phone = hotelInfo.hotel_phone || hotelInfo.phone || '';
@@ -172,12 +175,12 @@ export const createBillPDFDocDefinition = (billData, hotelInfo = {}) => {
           },
           {
             stack: [
-              { text: hotelName, fontSize: 18, bold: true, color: '#0f172a' },
-              address ? { text: address, fontSize: 9, color: '#64748b' } : {},
-              phone ? { text: `Phone: ${phone}${email ? ` | Email: ${email}` : ''}`, fontSize: 9, color: '#64748b' } : {},
+              { text: hotelName, fontSize: scaleFs(18), bold: true, color: '#0f172a' },
+              address ? { text: address, fontSize: scaleFs(9), color: '#64748b' } : {},
+              phone ? { text: `Phone: ${phone}${email ? ` | Email: ${email}` : ''}`, fontSize: scaleFs(9), color: '#64748b' } : {},
               (gstNo || fssaiNo) ? {
                 text: `${gstNo ? `GSTIN: ${gstNo} ` : ''}${fssaiNo ? `FSSI No: ${fssaiNo}` : ''}`,
-                fontSize: 9,
+                fontSize: scaleFs(9),
                 bold: true,
                 color: '#334155',
                 margin: [0, 2, 0, 0]
@@ -200,14 +203,14 @@ export const createBillPDFDocDefinition = (billData, hotelInfo = {}) => {
             [
               {
                 stack: [
-                  { text: isMarathi ? `बिल क्रमांक: #${billId}` : `INVOICE / BILL NO: #${billId}`, bold: true, fontSize: 11, color: '#0f172a' },
-                  { text: isMarathi ? (tableOrRoom.startsWith('टेबल') || tableOrRoom.includes('काउंटर') || tableOrRoom.includes('ऑर्डर') ? tableOrRoom : `टेबल: ${tableOrRoom}`) : `Table / Details: ${tableOrRoom}`, fontSize: 10, color: '#334155', margin: [0, 2, 0, 0] }
+                  { text: isMarathi ? `बिल क्रमांक: #${billId}` : `INVOICE / BILL NO: #${billId}`, bold: true, fontSize: scaleFs(11), color: '#0f172a' },
+                  { text: isMarathi ? (tableOrRoom.startsWith('टेबल') || tableOrRoom.includes('काउंटर') || tableOrRoom.includes('ऑर्डर') ? tableOrRoom : `टेबल: ${tableOrRoom}`) : `Table / Details: ${tableOrRoom}`, fontSize: scaleFs(10), color: '#334155', margin: [0, 2, 0, 0] }
                 ]
               },
               {
                 stack: [
-                  { text: `${isMarathi ? 'तारीख' : 'Date'}: ${dateStr}  ${isMarathi ? 'वेळ' : 'Time'}: ${timeStr}`, fontSize: 10, color: '#334155', alignment: 'right' },
-                  { text: `${isMarathi ? 'स्थिती' : 'Status'}: ${paymentStatus}`, bold: true, fontSize: 10, color: isPaid ? '#16a34a' : '#dc2626', alignment: 'right', margin: [0, 2, 0, 0] }
+                  { text: `${isMarathi ? 'तारीख' : 'Date'}: ${dateStr}  ${isMarathi ? 'वेळ' : 'Time'}: ${timeStr}`, fontSize: scaleFs(10), color: '#334155', alignment: 'right' },
+                  { text: `${isMarathi ? 'स्थिती' : 'Status'}: ${paymentStatus}`, bold: true, fontSize: scaleFs(10), color: isPaid ? '#16a34a' : '#dc2626', alignment: 'right', margin: [0, 2, 0, 0] }
                 ]
               }
             ]
@@ -259,8 +262,8 @@ export const createBillPDFDocDefinition = (billData, hotelInfo = {}) => {
                 (discountPercentage > 0 || discountVal > 0) ? [isMarathi ? (isAmountDiscount ? 'सूट (निश्चित):' : `सवलत (${discountPercentage}%):`) : (isAmountDiscount ? 'Discount (Fixed):' : `Discount (${discountPercentage}%):`), { text: `-₹${formatAmount(discountVal)}`, alignment: 'right' }] : null,
                 roundOffAmount > 0 ? [isMarathi ? 'राउंड ऑफ (Round Off):' : 'Round Off:', { text: `+₹${formatAmount(roundOffAmount)}`, alignment: 'right' }] : null,
                 [
-                  { text: isMarathi ? 'एकूण देय (Grand Total):' : 'Grand Total:', bold: true, fontSize: 13, color: '#0f172a' },
-                  { text: `₹${formatAmount(finalAmount)}`, bold: true, fontSize: 14, color: '#0ea5e9', alignment: 'right' }
+                  { text: isMarathi ? 'एकूण देय (Grand Total):' : 'Grand Total:', bold: true, fontSize: scaleFs(13), color: '#0f172a' },
+                  { text: `₹${formatAmount(finalAmount)}`, bold: true, fontSize: scaleFs(14), color: '#0ea5e9', alignment: 'right' }
                 ]
               ].filter(Boolean)
             },
@@ -277,18 +280,18 @@ export const createBillPDFDocDefinition = (billData, hotelInfo = {}) => {
       },
 
       // Footer Message
-      { text: isMarathi ? 'धन्यवाद! पुन्हा भेट द्या!' : 'Thank you for your visit!', alignment: 'center', bold: true, fontSize: 12, color: '#0f172a', margin: [0, 10, 0, 2] },
-      { text: '⚡ Powered by BestBill™', alignment: 'center', bold: true, fontSize: 10, color: '#475569', margin: [0, 4, 0, 0] }
+      { text: isMarathi ? 'धन्यवाद! पुन्हा भेट द्या!' : 'Thank you for your visit!', alignment: 'center', bold: true, fontSize: scaleFs(12), color: '#0f172a', margin: [0, 10, 0, 2] },
+      { text: '⚡ Powered by BestBill™', alignment: 'center', bold: true, fontSize: scaleFs(10), color: '#475569', margin: [0, 4, 0, 0] }
     ],
     styles: {
       tableHeader: {
         bold: true,
-        fontSize: 10,
+        fontSize: scaleFs(10),
         color: '#ffffff'
       }
     },
     defaultStyle: {
-      fontSize: 10,
+      fontSize: scaleFs(10),
       font: 'Roboto'
     }
   };

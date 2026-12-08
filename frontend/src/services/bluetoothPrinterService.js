@@ -146,30 +146,60 @@ export async function generateBrandingEscpos(is58mm = true) {
   });
 }
 
+function canvasToEscposBytes(canvas) {
+  const width = Math.floor(canvas.width / 8) * 8;
+  const height = canvas.height;
+  if (width === 0 || height === 0) return [];
+  const ctx = canvas.getContext('2d');
+  const pixels = ctx.getImageData(0, 0, width, height).data;
+  const bytesPerLine = width / 8;
+  const bytes = [0x1D, 0x76, 0x30, 0x00, bytesPerLine % 256, Math.floor(bytesPerLine / 256), height % 256, Math.floor(height / 256)];
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < bytesPerLine; x++) {
+      let byte = 0;
+      for (let b = 0; b < 8; b++) {
+        const idx = (y * width + x * 8 + b) * 4;
+        const avg = (pixels[idx] + pixels[idx + 1] + pixels[idx + 2]) / 3;
+        if (avg < 180) byte |= (1 << (7 - b));
+      }
+      bytes.push(byte);
+    }
+  }
+  return bytes;
+}
+
 class EscposBuilder {
-  constructor(is58mm = true) {
+  constructor(is58mm = true, printFontSize = 'medium') {
     this.bytes = [0x1B, 0x40, 0x1B, 0x32, 0x1B, 0x45, 0x30, 0x1B, 0x47, 0x30];
     this.is58mm = is58mm;
+    this.isLargePrint = String(printFontSize || 'medium').toLowerCase() === 'large' && typeof document !== 'undefined';
+    this.currentAlign = 'left';
+    this.currentBold = false;
+    this.currentFontStyle = 'normal';
     this.bytes.push(0x1B, 0x4D, 0x00);
     this.bytes.push(0x1B, 0x33, 28);
   }
 
   alignCenter() {
+    this.currentAlign = 'center';
     this.bytes.push(0x1B, 0x61, 0x01);
     return this;
   }
 
   alignLeft() {
+    this.currentAlign = 'left';
     this.bytes.push(0x1B, 0x61, 0x00);
     return this;
   }
 
   alignRight() {
+    this.currentAlign = 'right';
     this.bytes.push(0x1B, 0x61, 0x02);
     return this;
   }
 
   bold(on = true) {
+    this.currentBold = Boolean(on);
     if (on) {
       this.bytes.push(0x1B, 0x45, 0x31, 0x1B, 0x47, 0x31);
     } else {
@@ -179,21 +209,55 @@ class EscposBuilder {
   }
 
   setFontNormal() {
+    this.currentFontStyle = 'normal';
     this.bytes.push(0x1D, 0x21, 0x00);
     return this;
   }
 
   setFontDouble() {
-    this.bytes.push(0x1D, 0x21, 0x11);
+    this.currentFontStyle = 'double';
+    if (!this.isLargePrint) {
+      this.bytes.push(0x1D, 0x21, 0x11);
+    }
     return this;
   }
 
   setFontLarge() {
-    this.bytes.push(0x1D, 0x21, 0x01);
+    this.currentFontStyle = 'large';
+    if (!this.isLargePrint) {
+      this.bytes.push(0x1D, 0x21, 0x01);
+    }
     return this;
   }
 
   text(str = '') {
+    if (this.isLargePrint && str) {
+      const width = this.is58mm ? 384 : 576;
+      const fontSize = this.currentFontStyle === 'double'
+        ? (this.is58mm ? 34 : 40)
+        : (this.currentFontStyle === 'large' ? (this.is58mm ? 30 : 34) : (this.is58mm ? 26 : 30));
+      const canvas = document.createElement('canvas');
+      canvas.width = width;
+      canvas.height = Math.ceil(fontSize * 1.4) + 6;
+      const ctx = canvas.getContext('2d');
+      ctx.fillStyle = '#FFFFFF';
+      ctx.fillRect(0, 0, width, canvas.height);
+      ctx.fillStyle = '#000000';
+      ctx.font = `${this.currentBold ? 'bold' : '600'} ${fontSize}px Consolas, "Courier New", monospace`;
+      ctx.textBaseline = 'middle';
+      const measured = ctx.measureText(str).width;
+      const scaleX = measured > width - 8 ? (width - 8) / measured : 1;
+      ctx.save();
+      ctx.scale(scaleX, 1);
+      let x = 4;
+      if (this.currentAlign === 'center') x = Math.max(0, (width / scaleX - measured) / 2);
+      else if (this.currentAlign === 'right') x = Math.max(0, width / scaleX - measured - 4);
+      ctx.fillText(str, x, canvas.height / 2);
+      ctx.restore();
+      const raster = canvasToEscposBytes(canvas);
+      this.bytes.push(0x1B, 0x61, 0x00, ...raster, 0x0A);
+      return this;
+    }
     const encoder = new TextEncoder();
     const encoded = encoder.encode(str + '\n');
     for (let i = 0; i < encoded.length; i++) {
@@ -203,6 +267,24 @@ class EscposBuilder {
   }
 
   line(char = '-', length = 32) {
+    if (this.isLargePrint) {
+      const width = this.is58mm ? 384 : 576;
+      const canvas = document.createElement('canvas');
+      canvas.width = width;
+      canvas.height = 10;
+      const ctx = canvas.getContext('2d');
+      ctx.fillStyle = '#FFFFFF';
+      ctx.fillRect(0, 0, width, 10);
+      ctx.fillStyle = '#000000';
+      if (char === '=') {
+        ctx.fillRect(0, 2, width, 2);
+        ctx.fillRect(0, 6, width, 2);
+      } else {
+        for (let x = 0; x < width; x += 10) ctx.fillRect(x, 4, 6, 2);
+      }
+      this.bytes.push(0x1B, 0x61, 0x00, ...canvasToEscposBytes(canvas), 0x0A);
+      return this;
+    }
     this.text(char.repeat(length));
     return this;
   }
@@ -240,10 +322,11 @@ class EscposBuilder {
 }
 
 // Format KOT with Smart Word Wrapping & Bitmap Emoji Branding
-export async function formatKOT(data, printerSize = '58mm') {
+export async function formatKOT(data, printerSize = '58mm', printFontSize) {
   const is58mm = printerSize === '58mm';
   const LINE_WIDTH = is58mm ? 32 : 48;
-  const builder = new EscposBuilder(is58mm);
+  const resolvedFontSize = printFontSize || data?.printFontSize || BluetoothPrinterService.getPrintFontSize();
+  const builder = new EscposBuilder(is58mm, resolvedFontSize);
   const dateStr = new Date().toLocaleString();
 
   let tStr = String(data.table || '');
@@ -420,10 +503,11 @@ export async function convertImageToEscpos(url, maxWidth = 300) {
 }
 
 // Format Bill with Smart Word Wrapping & Pixel-Perfect Bitmap Emoji Branding
-export async function formatBill(data, printerSize = '58mm') {
+export async function formatBill(data, printerSize = '58mm', printFontSize) {
   const is58mm = printerSize === '58mm';
   const LINE_WIDTH = is58mm ? 32 : 48;
-  const builder = new EscposBuilder(is58mm);
+  const resolvedFontSize = printFontSize || data?.printFontSize || BluetoothPrinterService.getPrintFontSize();
+  const builder = new EscposBuilder(is58mm, resolvedFontSize);
   const dateStr = new Date().toLocaleString();
 
   builder.alignCenter();
@@ -631,6 +715,11 @@ export class BluetoothPrinterService {
       return localStorage.getItem('cfg_printer_size_kot') || localStorage.getItem('cfg_printer_size') || '58mm';
     }
     return localStorage.getItem('cfg_printer_size') || '58mm';
+  }
+
+  static getPrintFontSize() {
+    if (typeof window === 'undefined') return 'medium';
+    return localStorage.getItem('cfg_print_font_size') || 'medium';
   }
 
   static async isBluetoothEnabled() {

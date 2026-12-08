@@ -485,43 +485,78 @@ router.post('/:roomId/bill', auth, async (req, res) => {
         roundOff = 0;
       }
  
-      // Deduct stock from inventory
-      await inventoryService.deductStockForOrder(orderId, req.user.hotel_id, client);
-  
-      // Calculate daily sequential bill number (1 to N) for this hotel and date
-      let nextBillNumber = 1;
-      try {
-        const now = new Date();
-        const localDate = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
-        const numRes = await client.query(
-          `SELECT COALESCE(MAX(b.bill_number), 0) + 1 AS next_bill_no
-           FROM bills b
-           JOIN orders o ON b.order_id = o.id
-           LEFT JOIN tables t ON o.table_id = t.id
-           LEFT JOIN rooms r ON o.room_id = r.id
-           WHERE (t.hotel_id = $1 OR r.hotel_id = $1)
-             AND (
-               substr(b.created_at, 1, 10) = $2
-               OR date(b.created_at) = date($2)
-               OR date(b.created_at, 'localtime') = date($2)
-             )`,
-          [req.user.hotel_id, localDate]
+      const existingUnpaidBillRes = await client.query(
+        `SELECT id, bill_number FROM bills WHERE order_id = $1 AND (is_paid = 0 OR is_paid IS FALSE) ORDER BY id DESC LIMIT 1`,
+        [orderId]
+      );
+
+      if (existingUnpaidBillRes.rows.length > 0) {
+        const oldSaleTxs = await client.query(
+          `SELECT id, inventory_item_id, quantity
+           FROM stock_transactions
+           WHERE hotel_id = $1 AND reference_type = 'orders' AND reference_id = $2 AND transaction_type = 'SALE'`,
+          [req.user.hotel_id, orderId]
         );
-        if (numRes.rows.length > 0 && numRes.rows[0].next_bill_no) {
-          nextBillNumber = parseInt(numRes.rows[0].next_bill_no, 10);
+        if (oldSaleTxs.rows.length > 0) {
+          const inventoryRepository = require('../repositories/inventoryRepository');
+          for (const tx of oldSaleTxs.rows) {
+            await inventoryRepository.updateStock(req.user.hotel_id, tx.inventory_item_id, -Number(tx.quantity), client);
+          }
+          await client.query(
+            `DELETE FROM stock_transactions
+             WHERE hotel_id = $1 AND reference_type = 'orders' AND reference_id = $2 AND transaction_type = 'SALE'`,
+            [req.user.hotel_id, orderId]
+          );
         }
-      } catch (numErr) {
-        console.warn('[ROOM BILL] Daily bill number calculation note:', numErr.message);
       }
 
-      const billRes = await client.query(
-        `INSERT INTO bills (order_id, total_amount, gst, cgst, sgst, round_off, final_amount, discount_percentage, bill_number) 
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING *`,
-        [orderId, subtotal, gst, cgst, sgst, roundOff, finalAmount, discount, nextBillNumber]
-      );
- 
-      await client.query(`UPDATE orders SET status = 'completed' WHERE id = $1`, [orderId]);
-      
+      // Deduct stock from inventory
+      await inventoryService.deductStockForOrder(orderId, req.user.hotel_id, client);
+
+      let billRes;
+      if (existingUnpaidBillRes.rows.length > 0) {
+        const existingBill = existingUnpaidBillRes.rows[0];
+        billRes = await client.query(
+          `UPDATE bills
+           SET total_amount = $1, gst = $2, cgst = $3, sgst = $4, round_off = $5, final_amount = $6, discount_percentage = $7
+           WHERE id = $8 RETURNING *`,
+          [subtotal, gst, cgst, sgst, roundOff, finalAmount, discount, existingBill.id]
+        );
+      } else {
+        // Calculate daily sequential bill number (1 to N) for this hotel and date
+        let nextBillNumber = 1;
+        try {
+          const now = new Date();
+          const localDate = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+          const numRes = await client.query(
+            `SELECT COALESCE(MAX(b.bill_number), 0) + 1 AS next_bill_no
+             FROM bills b
+             JOIN orders o ON b.order_id = o.id
+             LEFT JOIN tables t ON o.table_id = t.id
+             LEFT JOIN rooms r ON o.room_id = r.id
+             WHERE (t.hotel_id = $1 OR r.hotel_id = $1)
+               AND (
+                 substr(b.created_at, 1, 10) = $2
+                 OR date(b.created_at) = date($2)
+                 OR date(b.created_at, 'localtime') = date($2)
+               )`,
+            [req.user.hotel_id, localDate]
+          );
+          if (numRes.rows.length > 0 && numRes.rows[0].next_bill_no) {
+            nextBillNumber = parseInt(numRes.rows[0].next_bill_no, 10);
+          }
+        } catch (numErr) {
+          console.warn('[ROOM BILL] Daily bill number calculation note:', numErr.message);
+        }
+
+        billRes = await client.query(
+          `INSERT INTO bills (order_id, total_amount, gst, cgst, sgst, round_off, final_amount, discount_percentage, bill_number) 
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING *`,
+          [orderId, subtotal, gst, cgst, sgst, roundOff, finalAmount, discount, nextBillNumber]
+        );
+      }
+
+      // Keep orders.status = 'active' until payment is explicitly received/checked out
       await client.query('COMMIT');
       
       const responsePayload = {

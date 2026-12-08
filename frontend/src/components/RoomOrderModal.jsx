@@ -380,11 +380,8 @@ const RoomOrderModal = ({ room, onClose, onRefresh, initialMenu }) => {
     try {
       await api.post(`/bills/${billData.id}/print`, { paymentMethod: selectedPaymentMethod });
       toast.success('Sent to printer successfully!');
-      if (!billData.is_paid) {
-        await confirmPayment(selectedPaymentMethod);
-      }
     } catch (err) {
-      console.error('Print and settle failed:', err);
+      console.error('Print failed:', err);
       toast.error('Print failed');
     }
   };
@@ -1063,13 +1060,20 @@ const RoomOrderModal = ({ room, onClose, onRefresh, initialMenu }) => {
                       />
                    </div>
                  )}
-                 <div style={{ display: 'flex', gap: '12px' }}>
-                    <button onClick={printBill} style={{ flex: 1, padding: '16px', borderRadius: '16px', backgroundColor: '#3b82f6', color: 'white', border: 'none', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px', fontWeight: '800', fontSize: '14px', boxShadow: '0 4px 12px rgba(59, 130, 246, 0.2)' }}>
-                       <Printer size={18} /> {!billData?.is_paid ? 'Print' : 'Re-Print'}
-                    </button>
-                    {user?.whatsAppBillingEnabled && (
-                      <button onClick={shareViaWhatsApp} style={{ flex: 1, padding: '16px', borderRadius: '16px', backgroundColor: '#22c55e', color: 'white', border: 'none', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px', fontWeight: '800', fontSize: '14px', boxShadow: '0 4px 12px rgba(34, 197, 94, 0.2)' }}>
-                         <MessageCircle size={18} /> WhatsApp
+                 <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+                    <div style={{ display: 'flex', gap: '12px' }}>
+                       <button onClick={printBill} style={{ flex: 1, padding: '16px', borderRadius: '16px', backgroundColor: '#3b82f6', color: 'white', border: 'none', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px', fontWeight: '800', fontSize: '14px', boxShadow: '0 4px 12px rgba(59, 130, 246, 0.2)' }}>
+                          <Printer size={18} /> {!billData?.is_paid ? 'Print' : 'Re-Print'}
+                       </button>
+                       {user?.whatsAppBillingEnabled && (
+                         <button onClick={shareViaWhatsApp} style={{ flex: 1, padding: '16px', borderRadius: '16px', backgroundColor: '#22c55e', color: 'white', border: 'none', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px', fontWeight: '800', fontSize: '14px', boxShadow: '0 4px 12px rgba(34, 197, 94, 0.2)' }}>
+                            <MessageCircle size={18} /> WhatsApp
+                         </button>
+                       )}
+                    </div>
+                    {!billData?.is_paid && (
+                      <button onClick={() => confirmPayment(selectedPaymentMethod)} style={{ width: '100%', padding: '16px', borderRadius: '16px', backgroundColor: '#10b981', color: 'white', border: 'none', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px', fontWeight: '900', fontSize: '14px', boxShadow: '0 4px 14px rgba(16, 185, 129, 0.28)' }}>
+                         <CheckCircle size={18} /> Payment Received
                       </button>
                     )}
                  </div>

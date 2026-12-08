@@ -129,7 +129,8 @@ router.get('/printers-config', auth, (req, res) => {
     const config = configManager.getConfig();
     res.json({
       printers: config.printers,
-      guestIp: config.guestIp || ''
+      guestIp: config.guestIp || '',
+      printFontSize: config.printFontSize || 'medium'
     });
   } catch (err) {
     res.status(500).json({ message: 'Error retrieving configurations' });
@@ -140,19 +141,23 @@ router.get('/printers-config', auth, (req, res) => {
 router.post('/printers-config', auth, (req, res) => {
   if (req.user.role !== 'owner') return res.status(403).json({ message: 'Unauthorized' });
   try {
-    const { billing, kitchen, guestIp } = req.body;
+    const { billing, kitchen, guestIp, printFontSize } = req.body;
     const config = configManager.getConfig();
     
     if (billing) config.printers.billing = billing;
     if (kitchen) config.printers.kitchen = kitchen;
     if (guestIp !== undefined) config.guestIp = guestIp;
+    if (printFontSize === 'medium' || printFontSize === 'large') {
+      config.printFontSize = printFontSize;
+    }
 
     configManager.saveConfig(config);
     res.json({ 
       success: true, 
       message: 'Configuration saved successfully', 
       printers: config.printers,
-      guestIp: config.guestIp 
+      guestIp: config.guestIp,
+      printFontSize: config.printFontSize || 'medium'
     });
   } catch (err) {
     res.status(500).json({ message: 'Error updating configurations' });
@@ -162,14 +167,17 @@ router.post('/printers-config', auth, (req, res) => {
 // Trigger a test print (Billing or Kitchen KOT)
 router.post('/test-print', auth, async (req, res) => {
   if (req.user.role !== 'owner') return res.status(403).json({ message: 'Unauthorized' });
-  const { type, printerConfig } = req.body;
+  const { type, printerConfig, printFontSize } = req.body;
   const printService = require('../services/printService');
 
   try {
-    if (printerConfig) {
+    if (printerConfig || printFontSize) {
       const config = configManager.getConfig();
-      if (printerConfig.billing) config.printers.billing = printerConfig.billing;
-      if (printerConfig.kitchen) config.printers.kitchen = printerConfig.kitchen;
+      if (printerConfig?.billing) config.printers.billing = printerConfig.billing;
+      if (printerConfig?.kitchen) config.printers.kitchen = printerConfig.kitchen;
+      if (printFontSize === 'medium' || printFontSize === 'large') {
+        config.printFontSize = printFontSize;
+      }
       configManager.saveConfig(config);
     }
 

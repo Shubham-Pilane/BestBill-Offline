@@ -94,13 +94,15 @@ function renderItemRowToRaster(itemData, options = {}) {
   const paperSize = options.paperSize || '58mm';
   const is58mm = paperSize === '58mm';
   const totalWidth = is58mm ? 384 : 576;
-  const fontSize = options.fontSize || parseInt(process.env.TEST_FONT_SIZE) || 28;
+  const isLarge = String(options.printFontSize || 'medium').toLowerCase() === 'large';
+  const defaultLargeSize = options.isEnglish ? (is58mm ? 26 : 30) : (is58mm ? 32 : 35);
+  const fontSize = options.fontSize || parseInt(process.env.TEST_FONT_SIZE) || (isLarge ? defaultLargeSize : 28);
   const lineHeight = Math.ceil(fontSize * 1.4);
 
-  const itemColWidth = is58mm ? 160 : 260;
+  const itemColWidth = is58mm ? 176 : 260;
   const qtyColWidth = is58mm ? 44 : 60;
-  const rateColWidth = is58mm ? 90 : 128;
-  const amtColWidth = is58mm ? 90 : 128;
+  const rateColWidth = is58mm ? 80 : 128;
+  const amtColWidth = is58mm ? 84 : 128;
 
   const itemX = 0;
   const qtyX = itemColWidth;
@@ -150,8 +152,10 @@ function renderItemRowToRaster(itemData, options = {}) {
 
   const primaryY = 3;
   const qtyStr = String(itemData.qty || itemData.quantity || '1');
-  const rateStr = String(itemData.price || itemData.rate || '0');
-  const amtStr = String(itemData.amt || (Number(qtyStr) * Number(rateStr)) || '0');
+  const rateRaw = itemData.price !== undefined ? itemData.price : (itemData.rate || 0);
+  const rateStr = String(options.roundNumbers ? Math.round(Number(rateRaw || 0)) : rateRaw);
+  const amtRaw = itemData.amt !== undefined ? itemData.amt : (Number(qtyStr) * Number(rateRaw || 0));
+  const amtStr = String(options.roundNumbers ? Math.round(Number(amtRaw || 0)) : amtRaw);
 
   const qtyMetrics = ctx.measureText(qtyStr);
   const qtyDrawX = qtyX + Math.max(0, (qtyColWidth - qtyMetrics.width) / 2);
@@ -173,7 +177,9 @@ function renderKOTItemRowToRaster(itemData, options = {}) {
   const paperSize = options.paperSize || '58mm';
   const is58mm = paperSize === '58mm';
   const totalWidth = is58mm ? 384 : 576;
-  const fontSize = options.fontSize || 28;
+  const isLarge = String(options.printFontSize || 'medium').toLowerCase() === 'large';
+  const defaultLargeSize = options.isEnglish ? (is58mm ? 26 : 30) : (is58mm ? 32 : 35);
+  const fontSize = options.fontSize || (isLarge ? defaultLargeSize : 28);
   const lineHeight = Math.ceil(fontSize * 1.4);
 
   const qtyColWidth = is58mm ? 64 : 80;
@@ -233,17 +239,50 @@ function renderTextLineToRaster(text, options = {}) {
   const paperSize = options.paperSize || '58mm';
   const is58mm = paperSize === '58mm';
   const totalWidth = is58mm ? 384 : 576;
-  const defaultSize = options.isTitle ? 34 : 26;
+  const isLarge = String(options.printFontSize || 'medium').toLowerCase() === 'large';
+  const defaultSize = options.isTitle ? (isLarge ? (is58mm ? 38 : 42) : 34) : (isLarge ? (is58mm ? 29 : 32) : 26);
   const envSize = options.isTitle ? parseInt(process.env.TEST_TITLE_FONT_SIZE) : parseInt(process.env.TEST_TEXT_FONT_SIZE);
   const fontSize = options.fontSize || envSize || defaultSize;
   const align = options.align || 'left';
   const isBold = options.bold !== false;
+  const wrap = Boolean(options.wrap);
 
   const fontStack = `${isBold ? 'bold' : 'normal'} ${fontSize}px "Nirmala UI", "Mangal", "Noto Sans Devanagari", "Devanagari", "Segoe UI", Arial, sans-serif`;
 
-  const lineHeight = Math.ceil(fontSize * 1.4);
-  const totalHeight = lineHeight + 8;
+  const lineHeight = Math.ceil(fontSize * 1.35);
 
+  const tempCanvas = createCanvas(totalWidth, 100);
+  const tempCtx = tempCanvas.getContext('2d');
+  tempCtx.font = fontStack;
+
+  const lines = [];
+  if (wrap) {
+    const rawLines = String(text).split('\n');
+    for (const rawLine of rawLines) {
+      const trimmed = rawLine.trim();
+      if (!trimmed) {
+        lines.push('');
+        continue;
+      }
+      const words = trimmed.split(/\s+/);
+      let current = '';
+      for (const word of words) {
+        const candidate = current ? `${current} ${word}` : word;
+        if (tempCtx.measureText(candidate).width <= totalWidth - 8) {
+          current = candidate;
+        } else {
+          if (current) lines.push(current);
+          current = word;
+        }
+      }
+      if (current) lines.push(current);
+    }
+  } else {
+    lines.push(String(text));
+  }
+  if (lines.length === 0) lines.push('');
+
+  const totalHeight = lines.length * lineHeight + 6;
   const canvas = createCanvas(totalWidth, totalHeight);
   const ctx = canvas.getContext('2d');
 
@@ -254,16 +293,85 @@ function renderTextLineToRaster(text, options = {}) {
   ctx.font = fontStack;
   ctx.textBaseline = 'middle';
 
-  const metrics = ctx.measureText(text);
-  let x = 4;
-  if (align === 'center') {
-    x = Math.max(0, (totalWidth - metrics.width) / 2);
-  } else if (align === 'right') {
-    x = Math.max(0, totalWidth - metrics.width - 4);
+  lines.forEach((lineStr, idx) => {
+    const metrics = ctx.measureText(lineStr);
+    let x = 4;
+    if (align === 'center') {
+      x = Math.max(0, (totalWidth - metrics.width) / 2);
+    } else if (align === 'right') {
+      x = Math.max(0, totalWidth - metrics.width - 4);
+    }
+    const cy = idx * lineHeight + lineHeight / 2 + 3;
+    ctx.fillText(lineStr, x, cy);
+  });
+
+  return canvasToEscposRaster(canvas);
+}
+
+function renderKeyValueLineToRaster(leftText, rightText, options = {}) {
+  if (!createCanvas) return Buffer.alloc(0);
+  const paperSize = options.paperSize || '58mm';
+  const is58mm = paperSize === '58mm';
+  const totalWidth = is58mm ? 384 : 576;
+  const isLarge = String(options.printFontSize || 'medium').toLowerCase() === 'large';
+  const fontSize = options.fontSize || (isLarge ? (is58mm ? 26 : 30) : 24);
+  const isBold = options.bold !== false;
+  const fontStack = `${isBold ? 'bold' : 'normal'} ${fontSize}px "Nirmala UI", "Mangal", "Noto Sans Devanagari", "Devanagari", "Segoe UI", Arial, sans-serif`;
+
+  const lineHeight = Math.ceil(fontSize * 1.35);
+  const totalHeight = lineHeight + 6;
+  const canvas = createCanvas(totalWidth, totalHeight);
+  const ctx = canvas.getContext('2d');
+
+  ctx.fillStyle = '#FFFFFF';
+  ctx.fillRect(0, 0, totalWidth, totalHeight);
+
+  ctx.fillStyle = '#000000';
+  ctx.font = fontStack;
+  ctx.textBaseline = 'middle';
+
+  const cy = totalHeight / 2;
+  const rightStr = String(rightText ?? '');
+  const leftStr = String(leftText ?? '');
+  const rightMetrics = ctx.measureText(rightStr);
+  const rightX = Math.max(4, totalWidth - rightMetrics.width - 4);
+
+  if (options.rightCluster) {
+    // Place label just before the right-aligned amount column (like Subtotal / GST lines)
+    const amtColWidth = is58mm ? 96 : 136;
+    const labelMetrics = ctx.measureText(leftStr);
+    const labelX = Math.max(4, totalWidth - amtColWidth - labelMetrics.width - 8);
+    ctx.fillText(leftStr, labelX, cy);
+    ctx.fillText(rightStr, rightX, cy);
+  } else {
+    ctx.fillText(leftStr, 4, cy);
+    ctx.fillText(rightStr, rightX, cy);
   }
 
-  ctx.fillText(text, x, totalHeight / 2);
+  return canvasToEscposRaster(canvas);
+}
 
+function renderRuleLineToRaster(char = '-', options = {}) {
+  if (!createCanvas) return Buffer.alloc(0);
+  const paperSize = options.paperSize || '58mm';
+  const is58mm = paperSize === '58mm';
+  const totalWidth = is58mm ? 384 : 576;
+  const height = 10;
+  const canvas = createCanvas(totalWidth, height);
+  const ctx = canvas.getContext('2d');
+
+  ctx.fillStyle = '#FFFFFF';
+  ctx.fillRect(0, 0, totalWidth, height);
+
+  ctx.fillStyle = '#000000';
+  if (char === '=') {
+    ctx.fillRect(0, 2, totalWidth, 2);
+    ctx.fillRect(0, 6, totalWidth, 2);
+  } else {
+    for (let x = 0; x < totalWidth; x += 10) {
+      ctx.fillRect(x, 4, 6, 2);
+    }
+  }
   return canvasToEscposRaster(canvas);
 }
 
@@ -272,9 +380,12 @@ function renderTableHeaderToRaster(options = {}) {
   const paperSize = options.paperSize || '58mm';
   const is58mm = paperSize === '58mm';
   const totalWidth = is58mm ? 384 : 576;
-  const fontSize = options.fontSize || parseInt(process.env.TEST_TEXT_FONT_SIZE) || 26;
+  const isLarge = String(options.printFontSize || 'medium').toLowerCase() === 'large';
+  const defaultLarge = options.labels ? (is58mm ? 26 : 30) : (is58mm ? 29 : 32);
+  const fontSize = options.fontSize || parseInt(process.env.TEST_TEXT_FONT_SIZE) || (isLarge ? defaultLarge : 26);
   const lineHeight = Math.ceil(fontSize * 1.4);
   const isKOT = options.isKOT || false;
+  const labels = options.labels || { item: 'पदार्थ', price: 'दर', qty: 'नग', total: 'एकूण' };
 
   const fontStack = `bold ${fontSize}px "Nirmala UI", "Mangal", "Noto Sans Devanagari", "Devanagari", "Segoe UI", Arial, sans-serif`;
 
@@ -291,29 +402,29 @@ function renderTableHeaderToRaster(options = {}) {
   const centerY = (lineHeight + 8) / 2;
 
   if (isKOT) {
-    ctx.fillText('पदार्थ', 4, centerY);
-    const qtyMetrics = ctx.measureText('नग');
-    ctx.fillText('नग', totalWidth - qtyMetrics.width - 4, centerY);
+    ctx.fillText(labels.item, 4, centerY);
+    const qtyMetrics = ctx.measureText(labels.qty);
+    ctx.fillText(labels.qty, totalWidth - qtyMetrics.width - 4, centerY);
   } else {
-    const itemColWidth = is58mm ? 160 : 260;
+    const itemColWidth = is58mm ? 176 : 260;
     const qtyColWidth = is58mm ? 44 : 60;
-    const rateColWidth = is58mm ? 90 : 128;
-    const amtColWidth = is58mm ? 90 : 128;
+    const rateColWidth = is58mm ? 80 : 128;
+    const amtColWidth = is58mm ? 84 : 128;
 
     const qtyX = itemColWidth;
     const rateX = qtyX + qtyColWidth;
     const amtX = rateX + rateColWidth;
 
-    ctx.fillText('पदार्थ', 4, centerY);
+    ctx.fillText(labels.item, 4, centerY);
 
-    const rateMetrics = ctx.measureText('दर');
-    ctx.fillText('दर', rateX + Math.max(0, rateColWidth - rateMetrics.width - 4), centerY);
+    const rateMetrics = ctx.measureText(labels.price);
+    ctx.fillText(labels.price, rateX + Math.max(0, rateColWidth - rateMetrics.width - 4), centerY);
 
-    const qtyMetrics = ctx.measureText('नग');
-    ctx.fillText('नग', qtyX + Math.max(0, (qtyColWidth - qtyMetrics.width) / 2), centerY);
+    const qtyMetrics = ctx.measureText(labels.qty);
+    ctx.fillText(labels.qty, qtyX + Math.max(0, (qtyColWidth - qtyMetrics.width) / 2), centerY);
 
-    const amtMetrics = ctx.measureText('एकूण');
-    ctx.fillText('एकूण', amtX + Math.max(0, amtColWidth - amtMetrics.width - 4), centerY);
+    const amtMetrics = ctx.measureText(labels.total);
+    ctx.fillText(labels.total, amtX + Math.max(0, amtColWidth - amtMetrics.width - 4), centerY);
   }
 
   return canvasToEscposRaster(canvas);
@@ -325,5 +436,7 @@ module.exports = {
   renderItemRowToRaster,
   renderKOTItemRowToRaster,
   renderTextLineToRaster,
+  renderKeyValueLineToRaster,
+  renderRuleLineToRaster,
   renderTableHeaderToRaster
 };

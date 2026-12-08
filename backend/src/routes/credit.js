@@ -84,6 +84,8 @@ router.post('/save', auth, async (req, res) => {
       req.user.hotel_id,
       { bill_id, party_type, vendor_id, customer_name, customer_phone, amount }
     );
+    const { notifyUpdate } = require('../socket');
+    notifyUpdate(req.user.hotel_id, 'table-update');
     res.status(201).json(credit);
   } catch (err) {
     console.error(err);

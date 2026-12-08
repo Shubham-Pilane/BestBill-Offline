@@ -614,11 +614,8 @@ const OrderModal = ({ table, onClose, initialMenu, allTables: passedTables, floo
         online_amount: onlineVal
       });
       toast.success('Sent to printer successfully!');
-      if (!billData.is_paid) {
-        await confirmPayment(selectedPaymentMethod);
-      }
     } catch (err) {
-      console.error('Print and settle failed:', err);
+      console.error('Print failed:', err);
       toast.error('Print failed');
     }
   };
@@ -2170,21 +2167,23 @@ const OrderModal = ({ table, onClose, initialMenu, allTables: passedTables, floo
                      </div>
                    )}
 
-                  <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
-                     <button onClick={printBill} style={{flex: 1, minWidth: '100px', padding: '12px 8px', borderRadius: '12px', backgroundColor: '#3b82f6', color: 'white', border: 'none', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px', fontWeight: '800', fontSize: '13px', boxShadow: '0 4px 12px rgba(59, 130, 246, 0.2)', transition: 'background-color 0.2s', whiteSpace: 'nowrap' }}>
-                        <Printer size={16} /> {!billData.is_paid ? 'Print' : 'Re-Print'}
-                     </button>
-                     {settleWithoutPrintEnabled && selectedPaymentMethod !== 'credit' && (
-                       <button onClick={settleWithoutPrint} style={{ flex: 1, minWidth: '100px', padding: '12px 8px', borderRadius: '12px', backgroundColor: '#10b981', color: 'white', border: 'none', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px', fontWeight: '800', fontSize: '13px', boxShadow: '0 4px 12px rgba(16, 185, 129, 0.2)', whiteSpace: 'nowrap' }}>
-                          <CheckCircle size={16} /> Settle Only
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+                    <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                       <button onClick={printBill} style={{flex: 1, minWidth: '100px', padding: '12px 8px', borderRadius: '12px', backgroundColor: '#3b82f6', color: 'white', border: 'none', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px', fontWeight: '800', fontSize: '13px', boxShadow: '0 4px 12px rgba(59, 130, 246, 0.2)', transition: 'background-color 0.2s', whiteSpace: 'nowrap' }}>
+                          <Printer size={16} /> {!billData.is_paid ? 'Print' : 'Re-Print'}
                        </button>
-                     )}
-                     {user?.whatsAppBillingEnabled && selectedPaymentMethod !== 'credit' && (
-                       <button onClick={shareViaWhatsApp} style={{ flex: 1, minWidth: '100px', padding: '12px 8px', borderRadius: '12px', backgroundColor: '#22c55e', color: 'white', border: 'none', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px', fontWeight: '800', fontSize: '13px', boxShadow: '0 4px 12px rgba(34, 197, 94, 0.2)', whiteSpace: 'nowrap' }}>
-                          <MessageCircle size={16} /> WhatsApp
-                       </button>
-                     )}
-                 </div>
+                       {user?.whatsAppBillingEnabled && selectedPaymentMethod !== 'credit' && (
+                         <button onClick={shareViaWhatsApp} style={{ flex: 1, minWidth: '100px', padding: '12px 8px', borderRadius: '12px', backgroundColor: '#22c55e', color: 'white', border: 'none', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px', fontWeight: '800', fontSize: '13px', boxShadow: '0 4px 12px rgba(34, 197, 94, 0.2)', whiteSpace: 'nowrap' }}>
+                            <MessageCircle size={16} /> WhatsApp
+                         </button>
+                       )}
+                    </div>
+                    {selectedPaymentMethod !== 'credit' && !billData.is_paid && (
+                      <button onClick={settleWithoutPrint} style={{ width: '100%', padding: '14px 12px', borderRadius: '12px', backgroundColor: '#10b981', color: 'white', border: 'none', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px', fontWeight: '900', fontSize: '14px', boxShadow: '0 4px 14px rgba(16, 185, 129, 0.28)', whiteSpace: 'nowrap' }}>
+                         <CheckCircle size={18} /> Payment Received
+                      </button>
+                    )}
+                  </div>
              </div>
           </div>
         </div>
