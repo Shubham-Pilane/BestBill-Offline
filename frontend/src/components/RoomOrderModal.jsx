@@ -998,6 +998,30 @@ const RoomOrderModal = ({ room, onClose, onRefresh, initialMenu }) => {
                 </button>
               )}
               <div style={{ width: '380px', height: '100%', minHeight: 0, padding: '32px', backgroundColor: 'var(--bg-base)', display: 'flex', flexDirection: 'column', gap: '20px', overflowY: 'auto' }}>
+                 {!billData?.is_paid && (
+                   <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: '-12px' }}>
+                     <button
+                       type="button"
+                       onClick={rollbackBill}
+                       title="Modify Invoice / Cancel Bill"
+                       style={{
+                         width: '28px',
+                         height: '28px',
+                         borderRadius: '50%',
+                         border: 'none',
+                         backgroundColor: '#ef4444',
+                         color: '#ffffff',
+                         display: 'flex',
+                         alignItems: 'center',
+                         justifyContent: 'center',
+                         cursor: 'pointer',
+                         boxShadow: '0 2px 8px rgba(239, 68, 68, 0.35)'
+                       }}
+                     >
+                       <X size={16} strokeWidth={3} />
+                     </button>
+                   </div>
+                 )}
                  <div style={{ textAlign: 'center', backgroundColor: 'var(--bg-card)', padding: '24px', borderRadius: '32px', border: '1px solid var(--bg-border)' }}>
                     <div style={{ backgroundColor: 'white', padding: '16px', borderRadius: '20px', display: 'inline-block', marginBottom: '16px' }}>
                       <QRCodeCanvas id="upi-qr-canvas" value={upiLink} size={180} />

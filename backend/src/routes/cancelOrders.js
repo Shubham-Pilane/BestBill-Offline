@@ -21,7 +21,7 @@ router.get('/', auth, async (req, res) => {
         const dataRes = await db.query(
             `SELECT * FROM cancelled_orders 
              WHERE hotel_id = $1 
-             ORDER BY cancel_date DESC, created_at DESC 
+             ORDER BY cancel_date DESC, created_at DESC, id DESC 
              LIMIT $2 OFFSET $3`,
             [req.user.hotel_id, limit, offset]
         );

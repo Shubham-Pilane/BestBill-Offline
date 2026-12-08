@@ -8,6 +8,7 @@ import { PlusCircle, Table as TableIcon, LayoutGrid, Search, X, Hash, Trash2, Re
 import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
 import SwapModal from '../components/SwapModal';
+import { syncTablesCancelAuth, clearTableCancelAuth } from '../utils/cancelAuthTracker';
 
 const Dashboard = () => {
   const { user } = useAuth();
@@ -149,7 +150,9 @@ const Dashboard = () => {
       ]);
 
       if (tablesRes.status === 'fulfilled') {
-        setTables(Array.isArray(tablesRes.value.data) ? tablesRes.value.data : []);
+        const fetchedTables = Array.isArray(tablesRes.value.data) ? tablesRes.value.data : [];
+        syncTablesCancelAuth(fetchedTables);
+        setTables(fetchedTables);
       } else {
         console.error('Tables fetch error:', tablesRes.reason);
         if (!isSilent) {
@@ -252,6 +255,8 @@ const Dashboard = () => {
   const handleSwapTable = async (targetTableId) => {
     try {
       await api.post(`/tables/${selectedTable.id}/swap`, { targetTableId });
+      clearTableCancelAuth(selectedTable.id);
+      clearTableCancelAuth(targetTableId);
       toast.success('Table migration successful');
       setSwapModalOpen(false);
       fetchTables();

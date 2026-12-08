@@ -443,20 +443,105 @@ router.put('/:tableId/order/items/:itemId/custom', auth, async (req, res) => {
   }
 });
 
+async function recordCancelledOrder({ hotelId, orderId, tableId, items, kotPrinted = false, reason = '', user }) {
+  if (!items || items.length === 0) return;
+
+  const [orderInfoRes, tableInfoRes] = await Promise.all([
+    db.query('SELECT kot_sent_at FROM orders WHERE id = $1', [orderId]),
+    db.query('SELECT table_number, floor FROM tables WHERE id = $1', [tableId])
+  ]);
+
+  const kotSentAt = orderInfoRes.rows[0]?.kot_sent_at;
+  const kotStatus = (kotSentAt || kotPrinted) ? 'Printed' : 'Not Printed';
+  const billingStatus = 'Not Settled';
+
+  const normalizedItems = items.map(i => ({
+    name: i.name || 'Other',
+    price: parseFloat(i.price || 0),
+    quantity: parseInt(i.quantity || i.qty || 1, 10)
+  }));
+
+  const totalQty = normalizedItems.reduce((sum, i) => sum + i.quantity, 0);
+  const totalAmount = normalizedItems.reduce((sum, i) => sum + (i.price * i.quantity), 0);
+  const tableNumber = tableInfoRes.rows[0]?.table_number || `Table ${tableId}`;
+  const floor = tableInfoRes.rows[0]?.floor || 'Floor 1';
+  const cancelledBy = user?.name || (user?.role === 'owner' ? 'Owner' : 'Staff');
+  const orderNumber = `ORD-${orderId}`;
+
+  await db.query(
+    `INSERT INTO cancelled_orders 
+     (hotel_id, order_number, table_id, table_number, floor, cancelled_by, items_json, total_quantity, total_amount, cancellation_reason, kot_status, billing_status)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
+    [
+      hotelId,
+      orderNumber,
+      tableId,
+      tableNumber,
+      floor,
+      cancelledBy,
+      JSON.stringify(normalizedItems),
+      totalQty,
+      totalAmount,
+      reason,
+      kotStatus,
+      billingStatus
+    ]
+  );
+}
+
 // Update item quantity
 router.put('/:tableId/order/items/:itemId', auth, async (req, res) => {
   const { quantity } = req.body;
-  const { itemId } = req.params;
+  const { itemId, tableId } = req.params;
   try {
-    const itemQuery = await db.query(`SELECT order_id, quantity, max_quantity FROM order_items WHERE id = $1`, [itemId]);
+    const itemQuery = await db.query(
+      `SELECT oi.order_id, oi.quantity, oi.printed_quantity, oi.max_quantity,
+              COALESCE(oi.custom_name, mi.name, 'Other') as name,
+              COALESCE(oi.custom_price, mi.price, 0) as price
+       FROM order_items oi
+       LEFT JOIN menu_items mi ON oi.menu_item_id = mi.id
+       WHERE oi.id = $1`,
+      [itemId]
+    );
     if (itemQuery.rows.length === 0) return res.status(404).json({ message: 'Item not found' });
     
-    const orderId = itemQuery.rows[0].order_id;
-    const currentMax = itemQuery.rows[0].max_quantity || 0;
-    const newMax = Math.max(currentMax, quantity);
+    const itemRow = itemQuery.rows[0];
+    const orderId = itemRow.order_id;
+    const oldQty = parseInt(itemRow.quantity || 0, 10);
+    const newQty = Math.max(0, parseInt(quantity || 0, 10));
+    const currentMax = itemRow.max_quantity || 0;
+    const newMax = Math.max(currentMax, newQty);
 
-    await db.query(`UPDATE order_items SET quantity = $1, max_quantity = $2 WHERE id = $3`, [quantity, newMax, itemId]);
+    await db.query(`UPDATE order_items SET quantity = $1, max_quantity = $2 WHERE id = $3`, [newQty, newMax, itemId]);
+
+    if (newQty < oldQty) {
+      const removedQty = oldQty - newQty;
+      await recordCancelledOrder({
+        hotelId: req.user.hotel_id,
+        orderId,
+        tableId,
+        items: [{ name: itemRow.name, price: itemRow.price, quantity: removedQty }],
+        kotPrinted: (itemRow.printed_quantity || 0) > 0,
+        reason: newQty === 0 ? 'Item removed' : 'Item quantity reduced',
+        user: req.user
+      });
+    }
+
+    let orderDeleted = false;
+    if (newQty === 0) {
+      const remainingRes = await db.query('SELECT COALESCE(SUM(quantity), 0) as total_qty FROM order_items WHERE order_id = $1', [orderId]);
+      const totalActiveQty = parseInt(remainingRes.rows[0].total_qty || 0, 10);
+      if (totalActiveQty === 0) {
+        await db.query("UPDATE orders SET status = 'cancelled' WHERE id = $1", [orderId]);
+        orderDeleted = true;
+      }
+    }
+
     notifyUpdate(req.user.hotel_id, 'table-update');
+
+    if (orderDeleted) {
+      return res.json({ items: [], order_deleted: true });
+    }
 
     const query2 = `
       SELECT oi.id, oi.order_id, oi.menu_item_id, oi.quantity, oi.printed_quantity, oi.max_quantity, oi.is_manual, oi.custom_name, oi.custom_price, oi.notes, oi.sequence,
@@ -467,7 +552,7 @@ router.put('/:tableId/order/items/:itemId', auth, async (req, res) => {
       ORDER BY COALESCE(oi.sequence, 0) ASC, oi.created_at ASC
     `;
     const updatedItems = await db.query(query2, [orderId]);
-    res.json({ items: updatedItems.rows });
+    res.json({ items: updatedItems.rows, order_deleted: false });
   } catch (err) {
     console.error(err);
     res.status(500).json({ message: 'Update failed' });
@@ -532,7 +617,15 @@ router.delete('/:tableId/order/items/:itemId', auth, async (req, res) => {
   const { itemId, tableId } = req.params;
   
   try {
-    const itemCheck = await db.query('SELECT order_id, printed_quantity, quantity, max_quantity FROM order_items WHERE id = $1', [itemId]);
+    const itemCheck = await db.query(
+      `SELECT oi.order_id, oi.printed_quantity, oi.quantity, oi.max_quantity,
+              COALESCE(oi.custom_name, mi.name, 'Other') as name,
+              COALESCE(oi.custom_price, mi.price, 0) as price
+       FROM order_items oi
+       LEFT JOIN menu_items mi ON oi.menu_item_id = mi.id
+       WHERE oi.id = $1`,
+      [itemId]
+    );
     
     if (itemCheck.rows.length === 0) {
       const orderCheck = await db.query('SELECT id FROM orders WHERE table_id = $1 AND status = $2', [tableId, 'active']);
@@ -548,66 +641,29 @@ router.delete('/:tableId/order/items/:itemId', auth, async (req, res) => {
       return res.json({ items: currentItems.rows, order_deleted: false });
     }
 
-    const orderId = itemCheck.rows[0].order_id;
+    const itemRow = itemCheck.rows[0];
+    const orderId = itemRow.order_id;
+    const removedQty = parseInt(itemRow.quantity || 0, 10);
 
     await db.query('UPDATE order_items SET quantity = 0 WHERE id = $1', [itemId]);
 
+    if (removedQty > 0) {
+      await recordCancelledOrder({
+        hotelId: req.user.hotel_id,
+        orderId,
+        tableId,
+        items: [{ name: itemRow.name, price: itemRow.price, quantity: removedQty }],
+        kotPrinted: (itemRow.printed_quantity || 0) > 0,
+        reason: 'Item removed',
+        user: req.user
+      });
+    }
+
     const remainingRes = await db.query('SELECT COALESCE(SUM(quantity), 0) as total_qty FROM order_items WHERE order_id = $1', [orderId]);
-    const totalActiveQty = parseInt(remainingRes.rows[0].total_qty || 0);
+    const totalActiveQty = parseInt(remainingRes.rows[0].total_qty || 0, 10);
 
     let isOrderCleared = false;
     if (totalActiveQty === 0) {
-      const allItemsRes = await db.query(`
-        SELECT oi.id, oi.printed_quantity, COALESCE(NULLIF(oi.max_quantity, 0), oi.quantity, 1) as item_qty,
-               COALESCE(oi.custom_name, mi.name, 'Other') as name, COALESCE(oi.custom_price, mi.price, 0) as price
-        FROM order_items oi
-        LEFT JOIN menu_items mi ON oi.menu_item_id = mi.id
-        WHERE oi.order_id = $1 AND (oi.max_quantity > 0 OR oi.quantity > 0)
-      `, [orderId]);
-
-      if (allItemsRes.rows.length > 0) {
-        const orderInfoRes = await db.query('SELECT kot_sent_at FROM orders WHERE id = $1', [orderId]);
-        const tableInfoRes = await db.query('SELECT table_number, floor FROM tables WHERE id = $1', [tableId]);
-
-        const kotSentAt = orderInfoRes.rows[0]?.kot_sent_at;
-        const hasPrintedItem = allItemsRes.rows.some(i => (i.printed_quantity || 0) > 0);
-        const kotStatus = (kotSentAt || hasPrintedItem) ? 'Printed' : 'Not Printed';
-        const billingStatus = 'Not Settled';
-
-        const items = allItemsRes.rows.map(i => ({
-          name: i.name,
-          price: parseFloat(i.price || 0),
-          quantity: parseInt(i.item_qty || 1)
-        }));
-
-        const totalQty = items.reduce((sum, i) => sum + i.quantity, 0);
-        const totalAmount = items.reduce((sum, i) => sum + (i.price * i.quantity), 0);
-        const tableNumber = tableInfoRes.rows[0]?.table_number || `Table ${tableId}`;
-        const floor = tableInfoRes.rows[0]?.floor || 'Floor 1';
-        const cancelledBy = req.user.name || (req.user.role === 'owner' ? 'Owner' : 'Staff');
-        const orderNumber = `ORD-${orderId}`;
-
-        await db.query(
-          `INSERT INTO cancelled_orders 
-           (hotel_id, order_number, table_id, table_number, floor, cancelled_by, items_json, total_quantity, total_amount, cancellation_reason, kot_status, billing_status)
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
-          [
-            req.user.hotel_id,
-            orderNumber,
-            tableId,
-            tableNumber,
-            floor,
-            cancelledBy,
-            JSON.stringify(items),
-            totalQty,
-            totalAmount,
-            'All items removed',
-            kotStatus,
-            billingStatus
-          ]
-        );
-      }
-
       const updateOrderRes = await db.query("UPDATE orders SET status = 'cancelled' WHERE id = $1 RETURNING id", [orderId]);
       if (updateOrderRes.rows.length > 0) {
         isOrderCleared = true;
@@ -648,56 +704,25 @@ router.post('/:tableId/clear-order', auth, async (req, res) => {
     }
     const orderId = orderRes.rows[0].id;
 
-    const [tableRes, itemsRes] = await Promise.all([
-      db.query('SELECT table_number, floor FROM tables WHERE id = $1', [tableId]),
-      db.query(`
-        SELECT oi.quantity, oi.printed_quantity, COALESCE(NULLIF(oi.max_quantity, 0), oi.quantity, 1) as item_qty,
-               COALESCE(oi.custom_name, mi.name, 'Other') as name, COALESCE(oi.custom_price, mi.price, 0) as price
-        FROM order_items oi
-        LEFT JOIN menu_items mi ON oi.menu_item_id = mi.id
-        WHERE oi.order_id = $1 AND (oi.quantity > 0 OR oi.max_quantity > 0)
-      `, [orderId])
-    ]);
+    const itemsRes = await db.query(`
+      SELECT oi.quantity, oi.printed_quantity,
+             COALESCE(oi.custom_name, mi.name, 'Other') as name, COALESCE(oi.custom_price, mi.price, 0) as price
+      FROM order_items oi
+      LEFT JOIN menu_items mi ON oi.menu_item_id = mi.id
+      WHERE oi.order_id = $1 AND oi.quantity > 0
+    `, [orderId]);
 
     if (itemsRes.rows.length > 0) {
-      const kotSentAtRes = await db.query('SELECT kot_sent_at FROM orders WHERE id = $1', [orderId]);
-      const kotSentAt = kotSentAtRes.rows[0]?.kot_sent_at;
       const hasPrintedItem = itemsRes.rows.some(i => (i.printed_quantity || 0) > 0);
-      const kotStatus = (kotSentAt || hasPrintedItem) ? 'Printed' : 'Not Printed';
-      const billingStatus = 'Not Settled';
-
-      const items = itemsRes.rows.map(i => ({
-        name: i.name,
-        price: parseFloat(i.price || 0),
-        quantity: parseInt(i.item_qty || i.quantity || 1)
-      }));
-
-      const totalQty = items.reduce((sum, i) => sum + i.quantity, 0);
-      const totalAmount = items.reduce((sum, i) => sum + (i.price * i.quantity), 0);
-      const tableNumber = tableRes.rows[0]?.table_number || `Table ${tableId}`;
-      const floor = tableRes.rows[0]?.floor || 'Floor 1';
-      const cancelledBy = req.user.name || (req.user.role === 'owner' ? 'Owner' : 'Staff');
-      const orderNumber = `ORD-${orderId}`;
-
-      await db.query(
-        `INSERT INTO cancelled_orders 
-         (hotel_id, order_number, table_id, table_number, floor, cancelled_by, items_json, total_quantity, total_amount, cancellation_reason, kot_status, billing_status)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
-        [
-          req.user.hotel_id,
-          orderNumber,
-          tableId,
-          tableNumber,
-          floor,
-          cancelledBy,
-          JSON.stringify(items),
-          totalQty,
-          totalAmount,
-          reason || 'Table Cleared by user',
-          kotStatus,
-          billingStatus
-        ]
-      );
+      await recordCancelledOrder({
+        hotelId: req.user.hotel_id,
+        orderId,
+        tableId,
+        items: itemsRes.rows.map(i => ({ name: i.name, price: i.price, quantity: i.quantity })),
+        kotPrinted: hasPrintedItem,
+        reason: reason || 'Table Cleared by user',
+        user: req.user
+      });
     }
 
     await db.query("UPDATE orders SET status = 'cancelled' WHERE id = $1", [orderId]);

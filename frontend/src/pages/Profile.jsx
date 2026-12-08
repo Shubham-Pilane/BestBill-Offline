@@ -16,6 +16,7 @@ import { toast } from 'react-hot-toast';
 import { User, Mail, Lock, ShieldCheck, Save, Eye, EyeOff, LayoutPanelLeft, UserCircle, Wallet, Users, Trash2, UserPlus, Fingerprint, MapPin, Percent, Upload, Image as ImageIcon, Printer, ChevronDown, Globe, Download, QrCode, KeyRound, CheckCircle2, RefreshCw, AlertTriangle } from 'lucide-react';
 import { QRCodeCanvas } from 'qrcode.react';
 import { BluetoothPrinterService, formatBill, formatKOT } from '../services/bluetoothPrinterService';
+import { clearAllCancelAuth } from '../utils/cancelAuthTracker';
 const Profile = () => {
     const { user, updateUser } = useAuth();
     const { language, setLanguage, t } = useLanguage();
@@ -139,6 +140,36 @@ const Profile = () => {
     const [licenseSubmitLoading, setLicenseSubmitLoading] = useState(false);
     const [subscriptionInfo, setSubscriptionInfo] = useState(null);
 
+    // Internal Password Protection State
+    const [internalPasswordStatus, setInternalPasswordStatus] = useState({
+        hasCancelOrderPassword: false,
+        hasBillingHistoryPassword: false
+    });
+    const [showInternalMasterModal, setShowInternalMasterModal] = useState(false);
+    const [internalMasterInput, setInternalMasterInput] = useState('');
+    const [internalMasterError, setInternalMasterError] = useState('');
+    const [verifiedMasterCode, setVerifiedMasterCode] = useState('');
+    const [showInternalConfigModal, setShowInternalConfigModal] = useState(false);
+    const [activeInternalTarget, setActiveInternalTarget] = useState('cancelOrder');
+    const [internalForgotMode, setInternalForgotMode] = useState(false);
+    const [internalCurrentPwd, setInternalCurrentPwd] = useState('');
+    const [internalNewPwd, setInternalNewPwd] = useState('');
+    const [internalConfirmPwd, setInternalConfirmPwd] = useState('');
+    const [showInternalPwdChars, setShowInternalPwdChars] = useState(false);
+    const [internalSaving, setInternalSaving] = useState(false);
+
+    const fetchInternalPasswordStatus = async () => {
+        try {
+            const res = await api.get('/hotel/internal-passwords/status');
+            setInternalPasswordStatus({
+                hasCancelOrderPassword: !!res.data?.hasCancelOrderPassword,
+                hasBillingHistoryPassword: !!res.data?.hasBillingHistoryPassword
+            });
+        } catch (e) {
+            console.error('Failed to fetch internal password status:', e);
+        }
+    };
+
     const fetchSubscriptionInfo = async () => {
         try {
             const res = await api.get('/auth/subscription-status');
@@ -151,8 +182,80 @@ const Profile = () => {
     useEffect(() => {
         if (isOwner || isAdmin) {
             fetchSubscriptionInfo();
+            fetchInternalPasswordStatus();
         }
     }, [isOwner, isAdmin]);
+
+    const handleVerifyInternalMaster = async (e) => {
+        e.preventDefault();
+        setInternalMasterError('');
+        try {
+            const res = await api.post('/hotel/internal-passwords/verify-master', {
+                passcode: internalMasterInput.trim()
+            });
+            setVerifiedMasterCode(internalMasterInput.trim());
+            setInternalPasswordStatus({
+                hasCancelOrderPassword: !!res.data?.hasCancelOrderPassword,
+                hasBillingHistoryPassword: !!res.data?.hasBillingHistoryPassword
+            });
+            setShowInternalMasterModal(false);
+            setInternalMasterInput('');
+            setActiveInternalTarget('cancelOrder');
+            setInternalForgotMode(false);
+            setInternalCurrentPwd('');
+            setInternalNewPwd('');
+            setInternalConfirmPwd('');
+            setShowInternalConfigModal(true);
+        } catch (err) {
+            const msg = err.response?.data?.message || 'Incorrect password. Access denied.';
+            setInternalMasterError(msg);
+            toast.error(msg);
+        }
+    };
+
+    const handleSaveInternalPassword = async (e) => {
+        e.preventDefault();
+        const isAlreadySet = activeInternalTarget === 'cancelOrder'
+            ? internalPasswordStatus.hasCancelOrderPassword
+            : internalPasswordStatus.hasBillingHistoryPassword;
+
+        if (isAlreadySet && !internalForgotMode && !internalCurrentPwd.trim()) {
+            return toast.error('Please enter current password or use Forgot Password');
+        }
+        if (!internalNewPwd.trim()) {
+            return toast.error('Please enter new password');
+        }
+        if (internalNewPwd !== internalConfirmPwd) {
+            return toast.error('New password and confirm password do not match');
+        }
+
+        setInternalSaving(true);
+        try {
+            const res = await api.post('/hotel/internal-passwords/save', {
+                masterPasscode: verifiedMasterCode,
+                target: activeInternalTarget,
+                currentPassword: (isAlreadySet && !internalForgotMode) ? internalCurrentPwd : undefined,
+                newPassword: internalNewPwd.trim(),
+                isReset: internalForgotMode || !isAlreadySet
+            });
+            setInternalPasswordStatus({
+                hasCancelOrderPassword: !!res.data?.hasCancelOrderPassword,
+                hasBillingHistoryPassword: !!res.data?.hasBillingHistoryPassword
+            });
+            if (activeInternalTarget === 'cancelOrder') {
+                clearAllCancelAuth();
+            }
+            setInternalCurrentPwd('');
+            setInternalNewPwd('');
+            setInternalConfirmPwd('');
+            setInternalForgotMode(false);
+            toast.success(res.data?.message || 'Password updated successfully!');
+        } catch (err) {
+            toast.error(err.response?.data?.message || 'Failed to save password');
+        } finally {
+            setInternalSaving(false);
+        }
+    };
 
     const handleUpdateLicenseSubmit = async (e) => {
         e.preventDefault();
@@ -2716,6 +2819,57 @@ const Profile = () => {
                             </button>
                         </div>
 
+                        {/* Set Internal Password Feature */}
+                        <div style={{ width: '100%', height: '1px', backgroundColor: 'var(--border-rgba-05)' }}></div>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '20px' }}>
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: '4px', maxWidth: '650px' }}>
+                                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                                    <Lock size={18} style={{ color: '#0ea5e9' }} />
+                                    <h3 style={{ fontSize: '15px', fontWeight: 600, color: 'var(--text-primary)', margin: 0 }}>Set Internal Password</h3>
+                                    {internalPasswordStatus.hasCancelOrderPassword && (
+                                        <span style={{ fontSize: '11px', fontWeight: 700, padding: '2px 8px', borderRadius: '12px', backgroundColor: 'rgba(16, 185, 129, 0.15)', color: '#10b981', border: '1px solid rgba(16, 185, 129, 0.3)' }}>
+                                            Cancel Order Locked
+                                        </span>
+                                    )}
+                                    {internalPasswordStatus.hasBillingHistoryPassword && (
+                                        <span style={{ fontSize: '11px', fontWeight: 700, padding: '2px 8px', borderRadius: '12px', backgroundColor: 'rgba(14, 165, 233, 0.15)', color: '#0ea5e9', border: '1px solid rgba(14, 165, 233, 0.3)' }}>
+                                            Billing History Locked
+                                        </span>
+                                    )}
+                                </div>
+                                <p style={{ color: 'var(--text-muted)', fontSize: '13px', margin: 0, lineHeight: '1.6', marginTop: '4px' }}>
+                                    Configure separate internal passwords for Cancel Order actions (cancelling orders / removing items) and accessing Billing History.
+                                </p>
+                            </div>
+
+                            <button
+                                type="button"
+                                onClick={() => {
+                                    setInternalMasterInput('');
+                                    setInternalMasterError('');
+                                    setShowInternalMasterModal(true);
+                                }}
+                                style={{
+                                    display: 'flex',
+                                    alignItems: 'center',
+                                    gap: '8px',
+                                    backgroundColor: '#0ea5e9',
+                                    color: '#ffffff',
+                                    padding: '10px 20px',
+                                    borderRadius: '10px',
+                                    fontWeight: 600,
+                                    fontSize: '14px',
+                                    border: 'none',
+                                    cursor: 'pointer',
+                                    boxShadow: '0 4px 14px rgba(14, 165, 233, 0.3)',
+                                    transition: 'all 0.2s ease'
+                                }}
+                            >
+                                <Lock size={16} />
+                                Set Internal Password
+                            </button>
+                        </div>
+
                     </div>
                 )}
             </div>
@@ -3100,6 +3254,260 @@ const Profile = () => {
                                 style={{flex: 1, padding: '14px', borderRadius: '14px', backgroundColor: '#f43f5e', color: 'white', fontWeight: 900, border: 'none', cursor: isClearingData ? 'not-allowed' : 'pointer', fontSize: '14px', boxShadow: '0 8px 20px rgba(244,63,94,0.3)', opacity: isClearingData ? 0.7 : 1 }}
                             >{isClearingData ? 'Clearing...' : 'Clear Data'}</button>
                         </div>
+                    </div>
+                </div>
+            )}
+
+            {/* Internal Password Initial Master Access Modal */}
+            {showInternalMasterModal && (
+                <div style={{ position: 'fixed', inset: 0, backgroundColor: 'rgba(2, 6, 23, 0.85)', backdropFilter: 'blur(8px)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 9999 }} onClick={() => setShowInternalMasterModal(false)}>
+                    <div style={{ backgroundColor: 'var(--bg-card)', borderRadius: '24px', padding: '36px', border: '1px solid var(--bg-border)', width: '100%', maxWidth: '440px', display: 'flex', flexDirection: 'column', gap: '20px', boxShadow: '0 20px 60px rgba(0,0,0,0.5)' }} onClick={e => e.stopPropagation()}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+                            <div style={{ width: '48px', height: '48px', borderRadius: '16px', backgroundColor: 'rgba(14, 165, 233, 0.15)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#0ea5e9' }}>
+                                <Lock size={24} />
+                            </div>
+                            <div>
+                                <h3 style={{ margin: 0, fontSize: '20px', fontWeight: 700, color: 'var(--text-primary)' }}>Set Internal Password</h3>
+                                <p style={{ margin: '4px 0 0 0', fontSize: '13px', color: 'var(--text-muted)' }}>Enter initial security password to continue</p>
+                            </div>
+                        </div>
+
+                        <form onSubmit={handleVerifyInternalMaster} style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
+                            <input
+                                type="password"
+                                placeholder="Enter Security Password"
+                                value={internalMasterInput}
+                                onChange={(e) => {
+                                    setInternalMasterInput(e.target.value);
+                                    if (internalMasterError) setInternalMasterError('');
+                                }}
+                                autoFocus
+                                style={{
+                                    width: '100%',
+                                    padding: '14px 16px',
+                                    borderRadius: '12px',
+                                    border: internalMasterError ? '1px solid #ef4444' : '1px solid var(--bg-border)',
+                                    backgroundColor: 'var(--bg-base)',
+                                    color: 'var(--text-primary)',
+                                    fontSize: '16px',
+                                    letterSpacing: '2px',
+                                    outline: 'none'
+                                }}
+                            />
+                            {internalMasterError && (
+                                <div style={{ color: '#ef4444', fontSize: '13px', fontWeight: 600 }}>
+                                    {internalMasterError}
+                                </div>
+                            )}
+
+                            <div style={{ display: 'flex', gap: '12px', justifyContent: 'flex-end' }}>
+                                <button
+                                    type="button"
+                                    onClick={() => setShowInternalMasterModal(false)}
+                                    style={{ padding: '12px 20px', borderRadius: '12px', border: '1px solid var(--bg-border)', backgroundColor: 'transparent', color: 'var(--text-muted)', fontWeight: 600, cursor: 'pointer' }}
+                                >
+                                    Cancel
+                                </button>
+                                <button
+                                    type="submit"
+                                    style={{ padding: '12px 24px', borderRadius: '12px', border: 'none', backgroundColor: '#0ea5e9', color: '#fff', fontWeight: 700, cursor: 'pointer' }}
+                                >
+                                    Verify & Open
+                                </button>
+                            </div>
+                        </form>
+                    </div>
+                </div>
+            )}
+
+            {/* Internal Password Configuration Window */}
+            {showInternalConfigModal && (
+                <div style={{ position: 'fixed', inset: 0, backgroundColor: 'rgba(2, 6, 23, 0.85)', backdropFilter: 'blur(8px)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 9999, padding: '20px' }} onClick={() => setShowInternalConfigModal(false)}>
+                    <div style={{ backgroundColor: 'var(--bg-card)', borderRadius: '24px', padding: '32px', border: '1px solid var(--bg-border)', width: '100%', maxWidth: '540px', display: 'flex', flexDirection: 'column', gap: '20px', boxShadow: '0 20px 60px rgba(0,0,0,0.5)' }} onClick={e => e.stopPropagation()}>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+                                <div style={{ width: '44px', height: '44px', borderRadius: '14px', backgroundColor: 'rgba(14, 165, 233, 0.15)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#0ea5e9' }}>
+                                    <ShieldCheck size={24} />
+                                </div>
+                                <div>
+                                    <h3 style={{ margin: 0, fontSize: '20px', fontWeight: 800, color: 'var(--text-primary)' }}>Internal Password Settings</h3>
+                                    <p style={{ margin: '2px 0 0 0', fontSize: '13px', color: 'var(--text-muted)' }}>Set separate passwords for Cancel Order & Billing History</p>
+                                </div>
+                            </div>
+                            <button
+                                type="button"
+                                onClick={() => setShowInternalConfigModal(false)}
+                                style={{ background: 'none', border: 'none', color: 'var(--text-muted)', cursor: 'pointer', fontSize: '20px', fontWeight: 700 }}
+                            >✕</button>
+                        </div>
+
+                        {/* Two Options Selector */}
+                        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
+                            <button
+                                type="button"
+                                onClick={() => {
+                                    setActiveInternalTarget('cancelOrder');
+                                    setInternalForgotMode(false);
+                                    setInternalCurrentPwd('');
+                                    setInternalNewPwd('');
+                                    setInternalConfirmPwd('');
+                                }}
+                                style={{
+                                    padding: '14px',
+                                    borderRadius: '14px',
+                                    border: activeInternalTarget === 'cancelOrder' ? '2px solid #0ea5e9' : '1px solid var(--bg-border)',
+                                    backgroundColor: activeInternalTarget === 'cancelOrder' ? 'rgba(14, 165, 233, 0.12)' : 'var(--bg-base)',
+                                    textAlign: 'left',
+                                    cursor: 'pointer',
+                                    display: 'flex',
+                                    flexDirection: 'column',
+                                    gap: '6px'
+                                }}
+                            >
+                                <span style={{ fontSize: '13px', fontWeight: 800, color: 'var(--text-primary)' }}>
+                                    1. Set Password for Cancel Order
+                                </span>
+                                <span style={{ fontSize: '11px', fontWeight: 700, color: internalPasswordStatus.hasCancelOrderPassword ? '#10b981' : 'var(--text-muted)' }}>
+                                    {internalPasswordStatus.hasCancelOrderPassword ? '✓ Password Configured' : 'Not Configured'}
+                                </span>
+                            </button>
+
+                            <button
+                                type="button"
+                                onClick={() => {
+                                    setActiveInternalTarget('billingHistory');
+                                    setInternalForgotMode(false);
+                                    setInternalCurrentPwd('');
+                                    setInternalNewPwd('');
+                                    setInternalConfirmPwd('');
+                                }}
+                                style={{
+                                    padding: '14px',
+                                    borderRadius: '14px',
+                                    border: activeInternalTarget === 'billingHistory' ? '2px solid #0ea5e9' : '1px solid var(--bg-border)',
+                                    backgroundColor: activeInternalTarget === 'billingHistory' ? 'rgba(14, 165, 233, 0.12)' : 'var(--bg-base)',
+                                    textAlign: 'left',
+                                    cursor: 'pointer',
+                                    display: 'flex',
+                                    flexDirection: 'column',
+                                    gap: '6px'
+                                }}
+                            >
+                                <span style={{ fontSize: '13px', fontWeight: 800, color: 'var(--text-primary)' }}>
+                                    2. Set Password for Billing History
+                                </span>
+                                <span style={{ fontSize: '11px', fontWeight: 700, color: internalPasswordStatus.hasBillingHistoryPassword ? '#10b981' : 'var(--text-muted)' }}>
+                                    {internalPasswordStatus.hasBillingHistoryPassword ? '✓ Password Configured' : 'Not Configured'}
+                                </span>
+                            </button>
+                        </div>
+
+                        {/* Password Form */}
+                        {(() => {
+                            const isConfigured = activeInternalTarget === 'cancelOrder'
+                                ? internalPasswordStatus.hasCancelOrderPassword
+                                : internalPasswordStatus.hasBillingHistoryPassword;
+                            const targetLabel = activeInternalTarget === 'cancelOrder' ? 'Cancel Order' : 'Billing History';
+
+                            return (
+                                <form onSubmit={handleSaveInternalPassword} style={{ display: 'flex', flexDirection: 'column', gap: '14px', backgroundColor: 'var(--bg-base)', padding: '20px', borderRadius: '16px', border: '1px solid var(--bg-border)' }}>
+                                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                                        <span style={{ fontSize: '14px', fontWeight: 800, color: 'var(--text-primary)' }}>
+                                            {internalForgotMode
+                                                ? `Reset ${targetLabel} Password`
+                                                : (isConfigured ? `Update ${targetLabel} Password` : `Create ${targetLabel} Password`)}
+                                        </span>
+                                        {isConfigured && (
+                                            <button
+                                                type="button"
+                                                onClick={() => {
+                                                    setInternalForgotMode(prev => !prev);
+                                                    setInternalCurrentPwd('');
+                                                }}
+                                                style={{
+                                                    background: 'none',
+                                                    border: 'none',
+                                                    color: '#0ea5e9',
+                                                    fontSize: '12px',
+                                                    fontWeight: 700,
+                                                    cursor: 'pointer',
+                                                    textDecoration: 'underline'
+                                                }}
+                                            >
+                                                {internalForgotMode ? 'Back to Current Password' : 'Forgot Password?'}
+                                            </button>
+                                        )}
+                                    </div>
+
+                                    {isConfigured && !internalForgotMode && (
+                                        <div>
+                                            <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: 'var(--text-muted)', marginBottom: '6px' }}>
+                                                Current {targetLabel} Password
+                                            </label>
+                                            <input
+                                                type={showInternalPwdChars ? 'text' : 'password'}
+                                                value={internalCurrentPwd}
+                                                onChange={(e) => setInternalCurrentPwd(e.target.value)}
+                                                placeholder="Enter current password"
+                                                style={{ width: '100%', padding: '12px 14px', borderRadius: '10px', border: '1px solid var(--bg-border)', backgroundColor: 'var(--bg-card)', color: 'var(--text-primary)', fontSize: '14px', outline: 'none' }}
+                                            />
+                                        </div>
+                                    )}
+
+                                    <div>
+                                        <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: 'var(--text-muted)', marginBottom: '6px' }}>
+                                            New {targetLabel} Password
+                                        </label>
+                                        <div style={{ position: 'relative' }}>
+                                            <input
+                                                type={showInternalPwdChars ? 'text' : 'password'}
+                                                value={internalNewPwd}
+                                                onChange={(e) => setInternalNewPwd(e.target.value)}
+                                                placeholder="Enter new password"
+                                                style={{ width: '100%', padding: '12px 42px 12px 14px', borderRadius: '10px', border: '1px solid var(--bg-border)', backgroundColor: 'var(--bg-card)', color: 'var(--text-primary)', fontSize: '14px', outline: 'none' }}
+                                            />
+                                            <button
+                                                type="button"
+                                                onClick={() => setShowInternalPwdChars(p => !p)}
+                                                style={{ position: 'absolute', right: '12px', top: '50%', transform: 'translateY(-50%)', background: 'none', border: 'none', color: 'var(--text-muted)', cursor: 'pointer' }}
+                                            >
+                                                {showInternalPwdChars ? <EyeOff size={16} /> : <Eye size={16} />}
+                                            </button>
+                                        </div>
+                                    </div>
+
+                                    <div>
+                                        <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: 'var(--text-muted)', marginBottom: '6px' }}>
+                                            Confirm New Password
+                                        </label>
+                                        <input
+                                            type={showInternalPwdChars ? 'text' : 'password'}
+                                            value={internalConfirmPwd}
+                                            onChange={(e) => setInternalConfirmPwd(e.target.value)}
+                                            placeholder="Re-enter new password"
+                                            style={{ width: '100%', padding: '12px 14px', borderRadius: '10px', border: '1px solid var(--bg-border)', backgroundColor: 'var(--bg-card)', color: 'var(--text-primary)', fontSize: '14px', outline: 'none' }}
+                                        />
+                                    </div>
+
+                                    <div style={{ display: 'flex', gap: '10px', justifyContent: 'flex-end', marginTop: '4px' }}>
+                                        <button
+                                            type="button"
+                                            onClick={() => setShowInternalConfigModal(false)}
+                                            style={{ padding: '10px 18px', borderRadius: '10px', border: '1px solid var(--bg-border)', backgroundColor: 'transparent', color: 'var(--text-muted)', fontWeight: 700, cursor: 'pointer' }}
+                                        >
+                                            Close
+                                        </button>
+                                        <button
+                                            type="submit"
+                                            disabled={internalSaving}
+                                            style={{ padding: '10px 22px', borderRadius: '10px', border: 'none', backgroundColor: '#0ea5e9', color: '#ffffff', fontWeight: 800, cursor: 'pointer', opacity: internalSaving ? 0.7 : 1 }}
+                                        >
+                                            {internalSaving ? 'Saving...' : (internalForgotMode ? 'Reset Password' : `Save ${targetLabel} Password`)}
+                                        </button>
+                                    </div>
+                                </form>
+                            );
+                        })()}
                     </div>
                 </div>
             )}

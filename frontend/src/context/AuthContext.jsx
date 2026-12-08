@@ -1,5 +1,6 @@
 import { createContext, useState, useContext, useEffect } from 'react';
 import api from '../services/api';
+import { clearAllCancelAuth } from '../utils/cancelAuthTracker';
 
 const AuthContext = createContext();
 
@@ -67,6 +68,7 @@ export const AuthProvider = ({ children }) => {
   };
 
   const logout = () => {
+    clearAllCancelAuth();
     localStorage.removeItem('token');
     localStorage.removeItem('user');
     setUser(null);

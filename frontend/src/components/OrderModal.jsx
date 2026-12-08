@@ -6,6 +6,8 @@ import { QRCodeCanvas } from 'qrcode.react';
 import { useAuth } from '../context/AuthContext';
 import { useLanguage } from '../context/LanguageContext';
 import SwapModal from './SwapModal';
+import CancelPasswordModal from './CancelPasswordModal';
+import { isTableCancelUnlocked, unlockTableCancelAuth, clearTableCancelAuth } from '../utils/cancelAuthTracker';
 
 const categoryMarathiMap = {
   "SIDE BY SIDE": "साइड बाय साइड",
@@ -71,6 +73,10 @@ const OrderModal = ({ table, onClose, initialMenu, allTables: passedTables, floo
   const [vendors, setVendors] = useState([]);
   const [cancelOrdersEnabled, setCancelOrdersEnabled] = useState(false);
   const [showCancelConfirmModal, setShowCancelConfirmModal] = useState(false);
+  const [hasCancelPassword, setHasCancelPassword] = useState(false);
+  const [cancelPasswordChecked, setCancelPasswordChecked] = useState(false);
+  const [showCancelPasswordModal, setShowCancelPasswordModal] = useState(false);
+  const [pendingCancelAction, setPendingCancelAction] = useState(null);
   const receiptScrollRef = useRef(null);
   const [canScrollReceiptDown, setCanScrollReceiptDown] = useState(false);
 
@@ -226,12 +232,51 @@ const OrderModal = ({ table, onClose, initialMenu, allTables: passedTables, floo
         setCancelOrdersEnabled(false);
       }
     };
+    const fetchInternalPasswordStatus = async () => {
+      try {
+        const res = await api.get('/hotel/internal-passwords/status');
+        setHasCancelPassword(!!res.data?.hasCancelOrderPassword);
+      } catch (err) {
+        setHasCancelPassword(false);
+      } finally {
+        setCancelPasswordChecked(true);
+      }
+    };
     fetchCancelStatus();
+    fetchInternalPasswordStatus();
   }, []);
+
+  const requiresCancelPassword = async () => {
+    let pwdConfigured = hasCancelPassword;
+    if (!cancelPasswordChecked) {
+      try {
+        const res = await api.get('/hotel/internal-passwords/status');
+        pwdConfigured = !!res.data?.hasCancelOrderPassword;
+        setHasCancelPassword(pwdConfigured);
+      } catch (err) {
+        pwdConfigured = false;
+      } finally {
+        setCancelPasswordChecked(true);
+      }
+    }
+    if (!pwdConfigured) return false;
+    const activeOrderId = orderItems[0]?.order_id || table?.active_order_id || null;
+    return !isTableCancelUnlocked(table?.id, activeOrderId);
+  };
+
+  const handleCancelOrderClick = async () => {
+    if (await requiresCancelPassword()) {
+      setPendingCancelAction({ type: 'cancelOrder' });
+      setShowCancelPasswordModal(true);
+      return;
+    }
+    setShowCancelConfirmModal(true);
+  };
 
   const handleConfirmClearTable = async () => {
     try {
       await api.post(`/tables/${table.id}/clear-order`, { reason: 'Order Cancelled' });
+      clearTableCancelAuth(table?.id);
       toast.success('Order cancelled successfully!');
       setShowCancelConfirmModal(false);
       onClose();
@@ -429,12 +474,12 @@ const OrderModal = ({ table, onClose, initialMenu, allTables: passedTables, floo
     }
   };
 
-  const updateQuantity = async (itemId, change) => {
+  const executeQuantityUpdate = async (itemId, change) => {
     const item = orderItems.find(i => i.id === itemId);
     if (!item) return;
     
     const newQty = item.quantity + change;
-    if (newQty < 1) return removeFromOrder(itemId);
+    if (newQty < 1) return removeFromOrder(itemId, true);
 
     // Optimistic Update
     const originalItems = [...orderItems];
@@ -451,8 +496,22 @@ const OrderModal = ({ table, onClose, initialMenu, allTables: passedTables, floo
     }
   };
 
-  const removeFromOrder = async (itemId) => {
+  const updateQuantity = async (itemId, change) => {
+    if (change < 0 && await requiresCancelPassword()) {
+      setPendingCancelAction({ type: 'decrement', itemId, change });
+      setShowCancelPasswordModal(true);
+      return;
+    }
+    return executeQuantityUpdate(itemId, change);
+  };
+
+  const removeFromOrder = async (itemId, bypassAuth = false) => {
     if (!itemId || syncingItems.has(itemId)) return;
+    if (!bypassAuth && await requiresCancelPassword()) {
+      setPendingCancelAction({ type: 'remove', itemId });
+      setShowCancelPasswordModal(true);
+      return;
+    }
     
     const originalItems = [...orderItems];
     setSyncingItems(prev => new Set(prev).add(itemId));
@@ -461,6 +520,7 @@ const OrderModal = ({ table, onClose, initialMenu, allTables: passedTables, floo
     try {
       const res = await api.delete(`/tables/${table.id}/order/items/${itemId}`);
       if (res.data.order_deleted) {
+         clearTableCancelAuth(table?.id);
          toast.success('Table Cleared', { icon: '✨' });
          onClose();
       }
@@ -666,6 +726,7 @@ const OrderModal = ({ table, onClose, initialMenu, allTables: passedTables, floo
             return toast.error('Please select a vendor');
           }
           await api.post('/credit/save', payload);
+          clearTableCancelAuth(table?.id);
           setBillData(prev => ({ ...prev, is_paid: false, payment_method: 'credit' }));
           setIsSuccess(true);
           toast.success('Credit Bill Recorded!');
@@ -683,6 +744,7 @@ const OrderModal = ({ table, onClose, initialMenu, allTables: passedTables, floo
             cash_amount: cashVal,
             online_amount: onlineVal
           });
+          clearTableCancelAuth(table?.id);
           setBillData(prev => ({ 
             ...prev, 
             is_paid: true, 
@@ -698,6 +760,7 @@ const OrderModal = ({ table, onClose, initialMenu, allTables: passedTables, floo
           return;
        }
        await api.put(`/tables/bill/${billData.id}/pay`, { method });
+       clearTableCancelAuth(table?.id);
        setBillData(prev => ({ ...prev, is_paid: true, payment_method: method }));
        setIsSuccess(true);
        toast.success('Transaction Completed');
@@ -729,6 +792,8 @@ const OrderModal = ({ table, onClose, initialMenu, allTables: passedTables, floo
   const handleSwapTable = async (targetTableId) => {
     try {
       await api.post(`/tables/${table.id}/swap`, { targetTableId });
+      clearTableCancelAuth(table?.id);
+      clearTableCancelAuth(targetTableId);
       toast.success('Table migration successful');
       onClose();
     } catch (err) {
@@ -1445,7 +1510,7 @@ const OrderModal = ({ table, onClose, initialMenu, allTables: passedTables, floo
                     {t('send_to_kitchen', 'SEND TO KITCHEN')}
                   </button>
                   {isCancelEnabled && (
-                    <button disabled={orderItems.length === 0} onClick={() => setShowCancelConfirmModal(true)} style={{ padding: '10px 6px', borderRadius: '10px', backgroundColor: '#ef4444', color: 'white', border: 'none', fontWeight: 900, fontSize: '11px', cursor: 'pointer', opacity: orderItems.length === 0 ? 0.3 : 1, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                    <button disabled={orderItems.length === 0} onClick={handleCancelOrderClick} style={{ padding: '10px 6px', borderRadius: '10px', backgroundColor: '#ef4444', color: 'white', border: 'none', fontWeight: 900, fontSize: '11px', cursor: 'pointer', opacity: orderItems.length === 0 ? 0.3 : 1, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
                       {t('cancel_order', 'CANCEL ORDER')}
                     </button>
                   )}
@@ -1459,7 +1524,7 @@ const OrderModal = ({ table, onClose, initialMenu, allTables: passedTables, floo
                     {t('settle_transaction', 'SETTLE TRANSACTION')}
                   </button>
                   {isCancelEnabled && (
-                    <button disabled={orderItems.length === 0} onClick={() => setShowCancelConfirmModal(true)} style={{ padding: '10px 6px', borderRadius: '10px', backgroundColor: '#ef4444', color: 'white', border: 'none', fontWeight: 900, fontSize: '11px', cursor: 'pointer', opacity: orderItems.length === 0 ? 0.3 : 1, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                    <button disabled={orderItems.length === 0} onClick={handleCancelOrderClick} style={{ padding: '10px 6px', borderRadius: '10px', backgroundColor: '#ef4444', color: 'white', border: 'none', fontWeight: 900, fontSize: '11px', cursor: 'pointer', opacity: orderItems.length === 0 ? 0.3 : 1, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
                       {t('cancel_order', 'CANCEL ORDER')}
                     </button>
                   )}
@@ -1470,7 +1535,7 @@ const OrderModal = ({ table, onClose, initialMenu, allTables: passedTables, floo
                     {t('settle_transaction', 'SETTLE TRANSACTION')}
                   </button>
                   {isCancelEnabled && (
-                    <button disabled={orderItems.length === 0} onClick={() => setShowCancelConfirmModal(true)} style={{ padding: '10px 6px', borderRadius: '10px', backgroundColor: '#ef4444', color: 'white', border: 'none', fontWeight: 900, fontSize: '11px', cursor: 'pointer', opacity: orderItems.length === 0 ? 0.3 : 1, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                    <button disabled={orderItems.length === 0} onClick={handleCancelOrderClick} style={{ padding: '10px 6px', borderRadius: '10px', backgroundColor: '#ef4444', color: 'white', border: 'none', fontWeight: 900, fontSize: '11px', cursor: 'pointer', opacity: orderItems.length === 0 ? 0.3 : 1, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
                       {t('cancel_order', 'CANCEL ORDER')}
                     </button>
                   )}
@@ -1626,9 +1691,31 @@ const OrderModal = ({ table, onClose, initialMenu, allTables: passedTables, floo
                           
                           {/* Payment Method Section */}
                           <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-                            <label style={{ fontSize: '11px', fontWeight: 900, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
-                              PAYMENT METHOD
-                            </label>
+                            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                              <label style={{ fontSize: '11px', fontWeight: 900, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
+                                PAYMENT METHOD
+                              </label>
+                              <button
+                                type="button"
+                                onClick={rollbackBill}
+                                title="Modify Invoice / Cancel Bill"
+                                style={{
+                                  width: '28px',
+                                  height: '28px',
+                                  borderRadius: '50%',
+                                  border: 'none',
+                                  backgroundColor: '#ef4444',
+                                  color: '#ffffff',
+                                  display: 'flex',
+                                  alignItems: 'center',
+                                  justifyContent: 'center',
+                                  cursor: 'pointer',
+                                  boxShadow: '0 2px 8px rgba(239, 68, 68, 0.35)'
+                                }}
+                              >
+                                <X size={16} strokeWidth={3} />
+                              </button>
+                            </div>
                             <div style={{ display: 'flex', gap: '6px' }}>
                               <button 
                                 type="button"
@@ -2317,6 +2404,29 @@ const OrderModal = ({ table, onClose, initialMenu, allTables: passedTables, floo
       )}
 
       <SwapModal isOpen={isSwapModalOpen} onClose={() => setSwapModalOpen(false)} tables={allTables} floors={passedFloors} onSwap={handleSwapTable} currentTable={table} />
+
+      <CancelPasswordModal
+        isOpen={showCancelPasswordModal}
+        onClose={() => {
+          setShowCancelPasswordModal(false);
+          setPendingCancelAction(null);
+        }}
+        onVerified={() => {
+          const activeOrderId = orderItems[0]?.order_id || table?.active_order_id || null;
+          unlockTableCancelAuth(table?.id, activeOrderId);
+          const action = pendingCancelAction;
+          setShowCancelPasswordModal(false);
+          setPendingCancelAction(null);
+          if (!action) return;
+          if (action.type === 'cancelOrder') {
+            setShowCancelConfirmModal(true);
+          } else if (action.type === 'decrement') {
+            executeQuantityUpdate(action.itemId, action.change);
+          } else if (action.type === 'remove') {
+            removeFromOrder(action.itemId, true);
+          }
+        }}
+      />
     </div>
   );
 };

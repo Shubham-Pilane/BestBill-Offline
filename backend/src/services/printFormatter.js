@@ -700,14 +700,11 @@ function formatBill(data) {
       builder.alignCenter();
       builder.bufferList.push(titleBuf);
       builder.bufferList.push(Buffer.from([0x0A]));
-    } else {
-      builder.alignCenter().setFontLarge().text('INVOICE').setFontNormal();
+      builder.alignLeft();
+      builder.line('-', LINE_WIDTH);
     }
-  } else {
-    builder.alignCenter().setFontLarge().text('INVOICE').setFontNormal();
   }
   builder.alignLeft();
-  builder.line('-', LINE_WIDTH);
 
   if (data.table) {
     let tStr = '';
@@ -948,10 +945,10 @@ function formatBill(data) {
       builder.bufferList.push(thanksBuf);
       builder.bufferList.push(Buffer.from([0x0A]));
     } else {
-      builder.alignLeft().text(mg + padText('Thank You! Visit Again!', LINE_WIDTH, 'center'));
+      builder.alignCenter().text('Thank You! Visit Again!').alignLeft();
     }
   } else {
-    builder.alignLeft().text(mg + padText('Thank You! Visit Again!', LINE_WIDTH, 'center'));
+    builder.alignCenter().text('Thank You! Visit Again!').alignLeft();
   }
   builder.bold(false);
 
@@ -970,10 +967,10 @@ function formatBill(data) {
         builder.bufferList.push(upiBuf);
         builder.bufferList.push(Buffer.from([0x0A]));
       } else {
-        builder.text(mg + padText('[Scan to Pay via UPI]', LINE_WIDTH, 'center'));
+        builder.alignCenter().text('[Scan to Pay via UPI]').alignLeft();
       }
     } else {
-      builder.text(mg + padText('[Scan to Pay via UPI]', LINE_WIDTH, 'center'));
+      builder.alignCenter().text('[Scan to Pay via UPI]').alignLeft();
     }
     builder.alignCenter();
     const upiLink = `upi://pay?pa=${data.upiId}&pn=${encodeURIComponent(hName)}&am=${Math.round(finalAmount)}&cu=INR`;

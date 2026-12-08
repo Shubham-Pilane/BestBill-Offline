@@ -754,6 +754,107 @@ router.delete('/clear-test-data', auth, async (req, res) => {
   }
 });
 
+// ==========================================
+// INTERNAL PASSWORDS (CANCEL ORDER & BILLING HISTORY)
+// ==========================================
+const INTERNAL_PASSWORD_MASTER = '9095';
+
+// Check whether internal passwords are configured (does not expose passwords)
+router.get('/internal-passwords/status', auth, (req, res) => {
+  try {
+    const config = configManager.getConfig();
+    res.json({
+      hasCancelOrderPassword: Boolean(config.cancelOrderPassword && String(config.cancelOrderPassword).trim()),
+      hasBillingHistoryPassword: Boolean(config.billingHistoryPassword && String(config.billingHistoryPassword).trim())
+    });
+  } catch (err) {
+    res.status(500).json({ message: 'Error checking internal password status' });
+  }
+});
+
+// Verify initial master passcode (9095) to open Internal Password settings
+router.post('/internal-passwords/verify-master', auth, (req, res) => {
+  if (req.user.role !== 'owner') return res.status(403).json({ message: 'Unauthorized' });
+  const { passcode } = req.body || {};
+  if (String(passcode || '') !== INTERNAL_PASSWORD_MASTER) {
+    return res.status(400).json({ message: 'Incorrect password. Access denied.' });
+  }
+  const config = configManager.getConfig();
+  res.json({
+    success: true,
+    hasCancelOrderPassword: Boolean(config.cancelOrderPassword && String(config.cancelOrderPassword).trim()),
+    hasBillingHistoryPassword: Boolean(config.billingHistoryPassword && String(config.billingHistoryPassword).trim())
+  });
+});
+
+// Save or reset Cancel Order / Billing History internal password
+router.post('/internal-passwords/save', auth, (req, res) => {
+  if (req.user.role !== 'owner') return res.status(403).json({ message: 'Unauthorized' });
+  const { masterPasscode, target, currentPassword, newPassword, isReset } = req.body || {};
+
+  if (String(masterPasscode || '') !== INTERNAL_PASSWORD_MASTER) {
+    return res.status(400).json({ message: 'Incorrect master password. Unauthorized.' });
+  }
+  if (target !== 'cancelOrder' && target !== 'billingHistory') {
+    return res.status(400).json({ message: 'Invalid password target' });
+  }
+
+  const trimmedNew = String(newPassword || '').trim();
+  if (!trimmedNew) {
+    return res.status(400).json({ message: 'Password cannot be empty' });
+  }
+
+  try {
+    const config = configManager.getConfig();
+    const key = target === 'cancelOrder' ? 'cancelOrderPassword' : 'billingHistoryPassword';
+    const existing = config[key] ? String(config[key]) : '';
+
+    if (existing && !isReset && currentPassword !== undefined && String(currentPassword) !== existing) {
+      return res.status(400).json({ message: 'Current password does not match' });
+    }
+
+    config[key] = trimmedNew;
+    configManager.saveConfig(config);
+
+    res.json({
+      success: true,
+      message: target === 'cancelOrder'
+        ? 'Cancel Order password saved successfully'
+        : 'Billing History password saved successfully',
+      hasCancelOrderPassword: Boolean(config.cancelOrderPassword && String(config.cancelOrderPassword).trim()),
+      hasBillingHistoryPassword: Boolean(config.billingHistoryPassword && String(config.billingHistoryPassword).trim())
+    });
+  } catch (err) {
+    res.status(500).json({ message: 'Failed to save internal password' });
+  }
+});
+
+// Verify Cancel Order or Billing History password at usage time
+router.post('/internal-passwords/verify', auth, (req, res) => {
+  const { target, password } = req.body || {};
+  if (target !== 'cancelOrder' && target !== 'billingHistory') {
+    return res.status(400).json({ message: 'Invalid verification target' });
+  }
+
+  try {
+    const config = configManager.getConfig();
+    const configured = target === 'cancelOrder' ? config.cancelOrderPassword : config.billingHistoryPassword;
+    const configuredStr = configured ? String(configured).trim() : '';
+
+    if (!configuredStr) {
+      return res.json({ valid: true, configured: false });
+    }
+
+    if (String(password || '') !== configuredStr) {
+      return res.status(400).json({ valid: false, message: 'Wrong Password' });
+    }
+
+    res.json({ valid: true, configured: true });
+  } catch (err) {
+    res.status(500).json({ message: 'Failed to verify password' });
+  }
+});
+
 module.exports = router;
 
 

@@ -52,7 +52,9 @@ const defaultConfig = {
   cloudSyncIntervalMinutes: 15,
   lastCloudSyncTime: "",
   multipleMenuEnabled: false,
-  printFontSize: "medium"
+  printFontSize: "medium",
+  cancelOrderPassword: "",
+  billingHistoryPassword: ""
 };
 
 /**

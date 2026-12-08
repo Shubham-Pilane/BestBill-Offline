@@ -203,7 +203,7 @@ export const createBillPDFDocDefinition = (billData, hotelInfo = {}) => {
             [
               {
                 stack: [
-                  { text: isMarathi ? `बिल क्रमांक: #${billId}` : `INVOICE / BILL NO: #${billId}`, bold: true, fontSize: scaleFs(11), color: '#0f172a' },
+                  { text: isMarathi ? `बिल क्रमांक: #${billId}` : `BILL NO: #${billId}`, bold: true, fontSize: scaleFs(11), color: '#0f172a' },
                   { text: isMarathi ? (tableOrRoom.startsWith('टेबल') || tableOrRoom.includes('काउंटर') || tableOrRoom.includes('ऑर्डर') ? tableOrRoom : `टेबल: ${tableOrRoom}`) : `Table / Details: ${tableOrRoom}`, fontSize: scaleFs(10), color: '#334155', margin: [0, 2, 0, 0] }
                 ]
               },

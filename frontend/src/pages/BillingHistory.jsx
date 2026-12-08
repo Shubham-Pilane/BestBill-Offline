@@ -1,7 +1,7 @@
 import { useState, useEffect, useMemo } from 'react';
 import api from '../services/api';
 import { toast } from 'react-hot-toast';
-import { Receipt, History, IndianRupee, Calendar, Search, Ban, CheckCircle, Phone, Printer, MessageCircle, BarChart2, Download, ArrowLeft, ArrowUp, ArrowDown, Edit2 } from 'lucide-react';
+import { Receipt, History, IndianRupee, Calendar, Search, Ban, CheckCircle, Phone, Printer, MessageCircle, BarChart2, Download, ArrowLeft, ArrowUp, ArrowDown, Edit2, Lock, Eye, EyeOff } from 'lucide-react';
 import { QRCodeCanvas } from 'qrcode.react';
 import { useAuth } from '../context/AuthContext';
 import EditBillModal from '../components/EditBillModal';
@@ -14,6 +14,13 @@ if (pdfFonts && pdfFonts.pdfMake) {
 
 const BillingHistory = () => {
     const { user } = useAuth();
+    const [authChecking, setAuthChecking] = useState(true);
+    const [isUnlocked, setIsUnlocked] = useState(false);
+    const [billingPasswordInput, setBillingPasswordInput] = useState('');
+    const [showBillingPwd, setShowBillingPwd] = useState(false);
+    const [billingPasswordError, setBillingPasswordError] = useState('');
+    const [verifyingBillingPwd, setVerifyingBillingPwd] = useState(false);
+
     const [bills, setBills] = useState([]);
     const [loading, setLoading] = useState(true);
     const [searchTerm, setSearchTerm] = useState('');
@@ -77,10 +84,38 @@ const BillingHistory = () => {
     };
 
     useEffect(() => {
-        fetchExpensesForAnalytics();
-    }, [analyticsFilter, selectedMonth, selectedYear, startDate, endDate]);
+        let active = true;
+        const checkAccessLock = async () => {
+            try {
+                const res = await api.get('/hotel/internal-passwords/status');
+                if (!active) return;
+                if (!res.data?.hasBillingHistoryPassword) {
+                    setIsUnlocked(true);
+                } else {
+                    setIsUnlocked(false);
+                    setLoading(false);
+                }
+            } catch (err) {
+                if (!active) return;
+                setIsUnlocked(true);
+            } finally {
+                if (active) setAuthChecking(false);
+            }
+        };
+        checkAccessLock();
+        return () => {
+            active = false;
+        };
+    }, []);
+
+    useEffect(() => {
+        if (isUnlocked) {
+            fetchExpensesForAnalytics();
+        }
+    }, [isUnlocked, analyticsFilter, selectedMonth, selectedYear, startDate, endDate]);
 
     const fetchHistory = async () => {
+        setLoading(true);
         try {
             const res = await api.get('/bills/history');
             const data = Array.isArray(res.data) ? res.data : [];
@@ -107,8 +142,40 @@ const BillingHistory = () => {
     };
 
     useEffect(() => {
-        fetchHistory();
-    }, []);
+        if (isUnlocked) {
+            fetchHistory();
+        }
+    }, [isUnlocked]);
+
+    const handleUnlockBillingHistory = async (e) => {
+        e.preventDefault();
+        if (!billingPasswordInput.trim()) {
+            setBillingPasswordError('Wrong Password');
+            return;
+        }
+        setVerifyingBillingPwd(true);
+        setBillingPasswordError('');
+        try {
+            const res = await api.post('/hotel/internal-passwords/verify', {
+                target: 'billingHistory',
+                password: billingPasswordInput
+            });
+            if (res.data?.valid) {
+                setBillingPasswordInput('');
+                setLoading(true);
+                setIsUnlocked(true);
+            } else {
+                setBillingPasswordError('Wrong Password');
+                toast.error('Wrong Password');
+            }
+        } catch (err) {
+            const msg = err.response?.data?.message || 'Wrong Password';
+            setBillingPasswordError(msg);
+            toast.error(msg);
+        } finally {
+            setVerifyingBillingPwd(false);
+        }
+    };
 
     // --- Helper for detecting Parcel ---
     const isParcel = (tableNo) => {
@@ -473,6 +540,84 @@ const BillingHistory = () => {
         }
         setItemSortConfig({ key, direction });
     };
+
+    if (authChecking) return null;
+
+    if (!isUnlocked) {
+        return (
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', minHeight: '70vh', width: '100%', padding: '20px' }}>
+                <div style={{ width: '100%', maxWidth: '420px', backgroundColor: 'var(--bg-card)', borderRadius: '24px', padding: '32px', border: '1px solid var(--bg-border)', boxShadow: '0 25px 50px -12px rgba(0, 0, 0, 0.35)' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '14px', marginBottom: '16px' }}>
+                        <div style={{ width: '48px', height: '48px', borderRadius: '16px', backgroundColor: 'rgba(14, 165, 233, 0.15)', color: '#0ea5e9', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                            <Lock size={24} />
+                        </div>
+                        <div>
+                            <h2 style={{ margin: 0, fontSize: '20px', fontWeight: 900, color: 'var(--text-primary)' }}>Billing History Locked</h2>
+                            <p style={{ margin: '4px 0 0 0', fontSize: '13px', color: 'var(--text-muted)', fontWeight: 600 }}>Enter Billing History password to view data</p>
+                        </div>
+                    </div>
+
+                    <form onSubmit={handleUnlockBillingHistory} style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
+                        <div style={{ position: 'relative' }}>
+                            <input
+                                type={showBillingPwd ? 'text' : 'password'}
+                                value={billingPasswordInput}
+                                onChange={(e) => {
+                                    setBillingPasswordInput(e.target.value);
+                                    if (billingPasswordError) setBillingPasswordError('');
+                                }}
+                                placeholder="Enter Billing History Password"
+                                autoFocus
+                                style={{
+                                    width: '100%',
+                                    padding: '14px 42px 14px 16px',
+                                    borderRadius: '12px',
+                                    border: billingPasswordError ? '1.5px solid #ef4444' : '1px solid var(--bg-border)',
+                                    backgroundColor: 'var(--bg-base)',
+                                    color: 'var(--text-primary)',
+                                    fontSize: '15px',
+                                    fontWeight: 700,
+                                    outline: 'none'
+                                }}
+                            />
+                            <button
+                                type="button"
+                                onClick={() => setShowBillingPwd((p) => !p)}
+                                style={{ position: 'absolute', right: '12px', top: '50%', transform: 'translateY(-50%)', background: 'none', border: 'none', color: 'var(--text-muted)', cursor: 'pointer' }}
+                            >
+                                {showBillingPwd ? <EyeOff size={16} /> : <Eye size={16} />}
+                            </button>
+                        </div>
+
+                        {billingPasswordError && (
+                            <div style={{ color: '#ef4444', fontSize: '13px', fontWeight: 800 }}>
+                                {billingPasswordError}
+                            </div>
+                        )}
+
+                        <button
+                            type="submit"
+                            disabled={verifyingBillingPwd}
+                            style={{
+                                width: '100%',
+                                padding: '14px',
+                                borderRadius: '12px',
+                                border: 'none',
+                                backgroundColor: '#0ea5e9',
+                                color: '#ffffff',
+                                fontSize: '15px',
+                                fontWeight: 800,
+                                cursor: verifyingBillingPwd ? 'not-allowed' : 'pointer',
+                                opacity: verifyingBillingPwd ? 0.7 : 1
+                            }}
+                        >
+                            {verifyingBillingPwd ? 'Verifying...' : 'Unlock Billing History'}
+                        </button>
+                    </form>
+                </div>
+            </div>
+        );
+    }
 
     if (loading) return null;
 
