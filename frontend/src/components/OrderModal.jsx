@@ -5,6 +5,7 @@ import { X, Plus, Minus, Receipt, Send, MessageSquare, MessageCircle, Utensils, 
 import { QRCodeCanvas } from 'qrcode.react';
 import { useAuth } from '../context/AuthContext';
 import { useLanguage } from '../context/LanguageContext';
+import { getMenuLanguage, getLocalizedItemName } from '../utils/languageHelpers';
 import SwapModal from './SwapModal';
 
 const categoryMarathiMap = {
@@ -33,7 +34,9 @@ const translateCategory = (name) => {
 };
 const OrderModal = ({ table, onClose, initialMenu, allTables: passedTables, floors: passedFloors }) => {
   const { user } = useAuth();
-  const { t } = useLanguage();
+  const { language, menuLanguage, t } = useLanguage();
+  const resolvedMenuLang = getMenuLanguage(user, menuLanguage);
+  const isMenuMarathi = resolvedMenuLang === 'mr';
   const targetMenuNumber = user?.multipleMenuEnabled ? (table?.menu_number || 1) : 1;
   const [categories, setCategories] = useState((!user?.multipleMenuEnabled && initialMenu?.categories) || []);
   const [allItems, setAllItems] = useState([]);
@@ -414,7 +417,7 @@ const OrderModal = ({ table, onClose, initialMenu, allTables: passedTables, floo
       newItems.push({ ...item, quantity: 1, menu_item_id: item.id, tempId: Date.now() });
     }
     setOrderItems(newItems);
-    toast.success(`+ ${item.name}`, { id: `add-${item.id}` });
+    toast.success(`+ ${getLocalizedItemName(item, resolvedMenuLang, allItems)}`, { id: `add-${item.id}` });
 
     try {
       const res = await api.post(`/tables/${table.id}/order`, {
@@ -891,10 +894,10 @@ const OrderModal = ({ table, onClose, initialMenu, allTables: passedTables, floo
           <div className="order-modal-menu" style={{ flex: 1, borderRight: '1px solid var(--border-rgba-05)', display: 'flex', flexDirection: 'column', overflow: 'hidden', minWidth: 0 }}>
             <div className="order-modal-top-bar" style={{ padding: '16px 24px', display: 'flex', gap: '16px', alignItems: 'center', backgroundColor: 'var(--bg-base)', borderBottom: '1px solid var(--border-rgba-05)', flexWrap: 'wrap' }}>
               <div className="category-bar" style={{ display: 'flex', gap: '10px', overflowX: 'auto', flex: 1, minWidth: 0 }}>
-                <button onClick={() => { setSelectedCategory('all'); setCurrentPage(1); }} style={{padding: '10px 20px', borderRadius: '12px', border: 'none', fontWeight: 900, cursor: 'pointer', backgroundColor: selectedCategory === 'all' ? '#0ea5e9' : 'var(--bg-border)', color: 'var(--text-primary)', fontSize: '12px', whiteSpace: 'nowrap' }}>{user?.app_language === 'mr' ? 'सर्व पदार्थ' : 'ALL ITEMS'}</button>
+                <button onClick={() => { setSelectedCategory('all'); setCurrentPage(1); }} style={{padding: '10px 20px', borderRadius: '12px', border: 'none', fontWeight: 900, cursor: 'pointer', backgroundColor: selectedCategory === 'all' ? '#0ea5e9' : 'var(--bg-border)', color: 'var(--text-primary)', fontSize: '12px', whiteSpace: 'nowrap' }}>{language === 'mr' ? 'सर्व पदार्थ' : 'ALL ITEMS'}</button>
                 {categories.map(cat => (
                   <button key={cat.id} onClick={() => { setSelectedCategory(cat.id); setCurrentPage(1); }} style={{padding: '10px 20px', borderRadius: '12px', border: 'none', fontWeight: 900, cursor: 'pointer', backgroundColor: selectedCategory === cat.id ? '#0ea5e9' : 'var(--bg-border)', color: 'var(--text-primary)', fontSize: '12px', whiteSpace: 'nowrap' }}>
-                    {user?.app_language === 'mr' ? (cat.marathi_name || translateCategory(cat.name) || cat.name) : cat.name.toUpperCase()}
+                    {isMenuMarathi ? (cat.marathi_name || translateCategory(cat.name) || cat.name) : cat.name.toUpperCase()}
                   </button>
                 ))}
               </div>
@@ -956,7 +959,7 @@ const OrderModal = ({ table, onClose, initialMenu, allTables: passedTables, floo
                             <Plus size={15} color={isSelected ? '#ffffff' : '#0ea5e9'} />
                             <span style={{ fontSize: '14px', textTransform: 'uppercase' }}>
                               {s.item_number ? <span style={{ opacity: 0.9, marginRight: '4px' }}>{s.item_number} -</span> : ''}
-                              {user?.app_language === 'mr' ? (s.marathi_name || s.name) : s.name}
+                              {isMenuMarathi ? (s.marathi_name || s.name) : s.name}
                             </span>
                           </div>
                           <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
@@ -1033,13 +1036,13 @@ const OrderModal = ({ table, onClose, initialMenu, allTables: passedTables, floo
                           <Pin size={16} fill={item.is_pinned ? '#f59e0b' : 'none'} />
                         </button>
                         <span style={{fontSize: '16px', fontWeight: 900, color: 'var(--text-primary)', textTransform: 'uppercase' }}>
-                           {item.item_number ? `${item.item_number} - ` : ''}{user?.app_language === 'mr' ? (item.marathi_name || item.name) : item.name}
+                           {item.item_number ? `${item.item_number} - ` : ''}{isMenuMarathi ? (item.marathi_name || item.name) : item.name}
                         </span>
                         {user?.app_language === 'hinglish' && item.marathi_name && (
                            <span style={{ fontSize: '14px', color: 'var(--text-muted)', fontWeight: 800 }}>{item.marathi_name}</span>
                         )}
                         <span style={{ fontSize: '10px', color: 'var(--text-muted)', fontWeight: 800, backgroundColor: 'rgba(100, 116, 139, 0.1)', padding: '2px 8px', borderRadius: '6px' }}>
-                           {user?.app_language === 'mr' ? translateCategory(item.category_name) : item.category_name?.toUpperCase()}
+                           {isMenuMarathi ? translateCategory(item.category_name) : item.category_name?.toUpperCase()}
                         </span>
                       </div>
                       <p style={{ fontSize: '12px', color: 'var(--text-muted)', margin: 0 }}>{item.description || 'Standard culinary selection'}</p>
@@ -1185,7 +1188,7 @@ const OrderModal = ({ table, onClose, initialMenu, allTables: passedTables, floo
                         ) : (
                           <>
                             <div style={{color: 'var(--text-primary)', fontWeight: 800, fontSize: '13px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', textTransform: 'uppercase' }}>
-                              {item.item_number ? `${item.item_number} - ` : ''}{user?.app_language === 'mr' ? (item.marathi_name || item.name) : item.name}
+                              {item.item_number ? `${item.item_number} - ` : ''}{getLocalizedItemName(item, resolvedMenuLang, allItems)}
                               {item.notes && String(item.notes).trim() ? <span style={{ color: '#f59e0b', fontWeight: 700, marginLeft: '6px' }}>({String(item.notes).trim()})</span> : null}
                             </div>
                             {user?.app_language === 'hinglish' && item.marathi_name && (
@@ -1445,21 +1448,7 @@ const OrderModal = ({ table, onClose, initialMenu, allTables: passedTables, floo
                     onClick={sendToKitchen} 
                     style={{ padding: '10px 6px', borderRadius: '10px', backgroundColor: '#f59e0b', color: 'white', border: 'none', fontWeight: 900, fontSize: '11px', cursor: 'pointer', opacity: orderItems.length === 0 ? 0.3 : 1, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}
                   >
-                    {t('send_to_kitchen', 'SEND TO KITCHEN')}
-                  </button>
-                  {isCancelEnabled && (
-                    <button disabled={orderItems.length === 0} onClick={() => setShowCancelConfirmModal(true)} style={{ padding: '10px 6px', borderRadius: '10px', backgroundColor: '#ef4444', color: 'white', border: 'none', fontWeight: 900, fontSize: '11px', cursor: 'pointer', opacity: orderItems.length === 0 ? 0.3 : 1, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                      {t('cancel_order', 'CANCEL ORDER')}
-                    </button>
-                  )}
-                </div>
-              ) : (table.table_number === 'Parcel Counter' || user?.kotEnabled) ? (
-                <div style={{ display: 'grid', gridTemplateColumns: isCancelEnabled ? '1fr 1fr 1fr' : '1fr 1fr', gap: '8px' }}>
-                  <button disabled={orderItems.length === 0} onClick={sendToKitchen} style={{ padding: '10px 6px', borderRadius: '10px', backgroundColor: '#f59e0b', color: 'white', border: 'none', fontWeight: 900, fontSize: '11px', cursor: 'pointer', opacity: orderItems.length === 0 ? 0.3 : 1, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                    {t('send_to_kitchen', 'SEND TO KITCHEN')}
-                  </button>
-                  <button disabled={orderItems.length === 0} onClick={generateBill} style={{ padding: '10px 6px', borderRadius: '10px', backgroundColor: '#0ea5e9', color: 'white', border: 'none', fontWeight: 900, fontSize: '11px', cursor: 'pointer', opacity: orderItems.length === 0 ? 0.3 : 1, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                    {t('settle_transaction', 'SETTLE TRANSACTION')}
+                    {t('send_to_kitchen', 'PRINT KOT')}
                   </button>
                   {isCancelEnabled && (
                     <button disabled={orderItems.length === 0} onClick={() => setShowCancelConfirmModal(true)} style={{ padding: '10px 6px', borderRadius: '10px', backgroundColor: '#ef4444', color: 'white', border: 'none', fontWeight: 900, fontSize: '11px', cursor: 'pointer', opacity: orderItems.length === 0 ? 0.3 : 1, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
@@ -1468,9 +1457,12 @@ const OrderModal = ({ table, onClose, initialMenu, allTables: passedTables, floo
                   )}
                 </div>
               ) : (
-                <div style={{ display: 'grid', gridTemplateColumns: isCancelEnabled ? '1fr 1fr' : '1fr', gap: '8px' }}>
+                <div style={{ display: 'grid', gridTemplateColumns: isCancelEnabled ? '1fr 1.15fr 1fr' : '1fr 1fr', gap: '8px' }}>
+                  <button disabled={orderItems.length === 0} onClick={sendToKitchen} style={{ padding: '10px 6px', borderRadius: '10px', backgroundColor: '#f59e0b', color: 'white', border: 'none', fontWeight: 900, fontSize: '11px', cursor: 'pointer', opacity: orderItems.length === 0 ? 0.3 : 1, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                    {t('send_to_kitchen', 'PRINT KOT')}
+                  </button>
                   <button disabled={orderItems.length === 0} onClick={generateBill} style={{ padding: '10px 6px', borderRadius: '10px', backgroundColor: '#0ea5e9', color: 'white', border: 'none', fontWeight: 900, fontSize: '11px', cursor: 'pointer', opacity: orderItems.length === 0 ? 0.3 : 1, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                    {t('settle_transaction', 'SETTLE TRANSACTION')}
+                    {t('settle_transaction', 'SETTLE & PRINT')}
                   </button>
                   {isCancelEnabled && (
                     <button disabled={orderItems.length === 0} onClick={() => setShowCancelConfirmModal(true)} style={{ padding: '10px 6px', borderRadius: '10px', backgroundColor: '#ef4444', color: 'white', border: 'none', fontWeight: 900, fontSize: '11px', cursor: 'pointer', opacity: orderItems.length === 0 ? 0.3 : 1, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
@@ -1530,7 +1522,7 @@ const OrderModal = ({ table, onClose, initialMenu, allTables: passedTables, floo
                       <div key={idx} style={{ marginBottom: '8px' }}>
                         <div style={{ display: 'grid', gridTemplateColumns: '1fr 80px 60px 100px', fontSize: '15px', fontWeight: 800, color: 'white' }}>
                           <span style={{ textTransform: 'uppercase' }}>
-                            {user?.app_language === 'mr' ? (allItems.find(item => item.name === i.name)?.marathi_name || i.name) : i.name}
+                            {getLocalizedItemName(i, resolvedMenuLang, allItems)}
                             {i.notes && String(i.notes).trim() ? <span style={{ color: '#fbbf24', fontStyle: 'italic', marginLeft: '6px' }}>({String(i.notes).trim()})</span> : null}
                           </span>
                           <span style={{ textAlign: 'right' }}>₹{Math.round(i.price)}</span>

@@ -1,6 +1,7 @@
 const express = require('express');
 const db = require('../db/db');
 const auth = require('../middleware/auth');
+const deletePasswordGuard = require('../middleware/deletePasswordGuard');
 const router = express.Router();
 const { notifyUpdate } = require('../socket');
 const inventoryService = require('../services/inventoryService');
@@ -120,7 +121,7 @@ router.put('/:id', auth, async (req, res) => {
 });
 
 // Delete room
-router.delete('/:id', auth, async (req, res) => {
+router.delete('/:id', auth, deletePasswordGuard, async (req, res) => {
   const { id } = req.params;
   try {
     await db.query('DELETE FROM rooms WHERE id = $1 AND hotel_id = $2', [id, req.user.hotel_id]);
@@ -231,7 +232,7 @@ router.post('/:roomId/order/kot', auth, async (req, res) => {
   const { waiter, notes } = req.body;
   console.log(`[KOT DEBUG] Request received for roomId: ${roomId}, user:`, req.user);
   try {
-    const [hotelRes, roomRes, orderRes] = await Promise.all([
+    const [hotelRes, roomRes, orderRes, userRes] = await Promise.all([
       db.query('SELECT billing_method FROM hotels WHERE id = $1', [req.user.hotel_id]),
       db.query('SELECT room_number FROM rooms WHERE id = $1', [roomId]),
       db.query(`
@@ -240,7 +241,8 @@ router.post('/:roomId/order/kot', auth, async (req, res) => {
         JOIN order_items oi ON oi.order_id = o.id
         JOIN menu_items mi ON oi.menu_item_id = mi.id
         WHERE o.room_id = $1 AND o.status = 'active'
-      `, [roomId])
+      `, [roomId]),
+      db.query('SELECT app_language, menu_language, print_lang_kot FROM users WHERE id = $1', [req.user.id])
     ]);
 
     console.log('[KOT DEBUG] hotelRes rows:', hotelRes.rows);
@@ -252,11 +254,16 @@ router.post('/:roomId/order/kot', auth, async (req, res) => {
       return res.status(404).json({ message: 'No active order to print' });
     }
 
+    const uRow = (userRes && userRes.rows.length > 0) ? userRes.rows[0] : {};
+    const appLang = uRow.app_language || 'en';
+    const resolvedMenuLang = uRow.menu_language || (appLang === 'mr' ? 'mr' : 'en');
+    const printLangKot = uRow.menu_language ? resolvedMenuLang : (appLang === 'hinglish' ? (uRow.print_lang_kot || 'en') : resolvedMenuLang);
+
     // Filter items to calculate incremental items to print
     const printItems = orderRes.rows
       .filter(item => item.quantity > (item.printed_quantity || 0))
       .map(item => ({
-        name: item.name,
+        name: printLangKot === 'mr' ? (item.marathi_name || item.name) : item.name,
         quantity: item.quantity - (item.printed_quantity || 0),
         notes: item.notes || ''
       }));
@@ -265,27 +272,40 @@ router.post('/:roomId/order/kot', auth, async (req, res) => {
       return res.status(400).json({ message: 'No new items to send to kitchen' });
     }
 
-    // Update waiter name, notes, KOT timestamp and reset preparation status for kitchen queue
+    const { generateNextKotNumber } = require('../services/kotNumberService');
+    const orderId = orderRes.rows[0].order_id;
+    const roomLabel = `Room ${roomRes.rows[0]?.room_number || roomId}`;
+    const finalWaiter = waiter || req.user.name;
+    const kotNumber = await generateNextKotNumber({
+      hotelId: req.user.hotel_id,
+      orderId,
+      tableName: roomLabel,
+      waiterName: finalWaiter
+    });
+
+    // Update waiter name, notes, KOT timestamp, kot_number and reset preparation status for kitchen queue
     await db.query(
-      "UPDATE orders SET waiter_name = $1, guest_note = $2, is_prepared = false, kot_sent_at = CURRENT_TIMESTAMP WHERE id = $3", 
-      [waiter || req.user.name, notes || '', orderRes.rows[0].order_id]
+      "UPDATE orders SET waiter_name = $1, guest_note = $2, is_prepared = false, kot_sent_at = CURRENT_TIMESTAMP, kot_number = $3 WHERE id = $4", 
+      [finalWaiter, notes || '', kotNumber, orderId]
     );
 
     // Update printed_quantity = quantity for all order items of this active order
     await db.query(
       "UPDATE order_items SET printed_quantity = quantity WHERE order_id = $1",
-      [orderRes.rows[0].order_id]
+      [orderId]
     );
 
     const printService = require('../services/printService');
     printService.sendKOT({
       hotelId: req.user.hotel_id,
-      table: `Room ${roomRes.rows[0]?.room_number || roomId}`,
-      waiter: waiter || req.user.name,
+      table: roomLabel,
+      waiter: finalWaiter,
       items: printItems,
-      notes: notes || ''
+      notes: notes || '',
+      lang: printLangKot,
+      kotNumber
     });
-    return res.json({ success: true, message: 'KOT printed successfully' });
+    return res.json({ success: true, kotNumber, message: 'KOT printed successfully' });
   } catch (err) {
     console.error(err);
     res.status(500).json({ message: 'Error printing KOT' });

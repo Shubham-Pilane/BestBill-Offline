@@ -254,6 +254,24 @@ const syncSchema = async () => {
                 kot_status VARCHAR(50) DEFAULT 'Not Printed',
                 billing_status VARCHAR(50) DEFAULT 'Not Settled',
                 created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            )`,
+            `CREATE TABLE IF NOT EXISTS kot_logs (
+                id SERIAL PRIMARY KEY,
+                hotel_id INTEGER REFERENCES hotels(id) ON DELETE CASCADE,
+                order_id INTEGER,
+                kot_number INTEGER NOT NULL,
+                kot_date VARCHAR(10) NOT NULL,
+                table_name VARCHAR(100),
+                waiter_name VARCHAR(100),
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            )`,
+            `CREATE TABLE IF NOT EXISTS table_sections (
+                id SERIAL PRIMARY KEY,
+                hotel_id INTEGER REFERENCES hotels(id) ON DELETE CASCADE,
+                section_name VARCHAR(100) NOT NULL,
+                sort_order INTEGER,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                UNIQUE (hotel_id, section_name)
             )`
         ];
 
@@ -286,6 +304,7 @@ const syncSchema = async () => {
             'CREATE INDEX IF NOT EXISTS idx_expenses_date ON expenses(expense_date)',
             'CREATE INDEX IF NOT EXISTS idx_cancelled_orders_hotel_id ON cancelled_orders(hotel_id)',
             'CREATE INDEX IF NOT EXISTS idx_cancelled_orders_date ON cancelled_orders(cancel_date)',
+            'CREATE INDEX IF NOT EXISTS idx_kot_logs_hotel_date ON kot_logs(hotel_id, kot_date)',
             'CREATE UNIQUE INDEX IF NOT EXISTS idx_unique_recipes ON recipes(hotel_id, product_id)',
             'CREATE UNIQUE INDEX IF NOT EXISTS idx_unique_recipe_items ON recipe_items(recipe_id, inventory_item_id)'
         ];
@@ -302,6 +321,7 @@ const syncSchema = async () => {
         const migrations = [
             "ALTER TABLE users ADD COLUMN IF NOT EXISTS hotel_id INTEGER",
             "ALTER TABLE users ADD COLUMN IF NOT EXISTS app_language VARCHAR(20) DEFAULT 'en'",
+            "ALTER TABLE users ADD COLUMN IF NOT EXISTS menu_language VARCHAR(20)",
             "ALTER TABLE users ADD COLUMN IF NOT EXISTS print_lang_kot VARCHAR(20) DEFAULT 'en'",
             "ALTER TABLE users ADD COLUMN IF NOT EXISTS print_lang_bill VARCHAR(20) DEFAULT 'en'",
             "ALTER TABLE categories ADD COLUMN IF NOT EXISTS hotel_id INTEGER REFERENCES hotels(id) ON DELETE CASCADE",
@@ -329,6 +349,8 @@ const syncSchema = async () => {
             "ALTER TABLE tables ADD COLUMN IF NOT EXISTS floor VARCHAR(50) DEFAULT 'Floor 1'",
             "ALTER TABLE orders ADD COLUMN IF NOT EXISTS room_id INTEGER REFERENCES rooms(id) ON DELETE CASCADE",
             "ALTER TABLE orders ADD COLUMN IF NOT EXISTS owner_message TEXT",
+            "ALTER TABLE table_sections ADD COLUMN IF NOT EXISTS sort_order INTEGER",
+            "UPDATE table_sections SET sort_order = id WHERE sort_order IS NULL",
             "ALTER TABLE orders ADD COLUMN IF NOT EXISTS guest_note TEXT",
             "ALTER TABLE orders ADD COLUMN IF NOT EXISTS is_delivered BOOLEAN DEFAULT false",
             "ALTER TABLE orders ADD COLUMN IF NOT EXISTS source VARCHAR(20) DEFAULT 'admin'",
@@ -383,6 +405,7 @@ const syncSchema = async () => {
             "ALTER TABLE menu_items ADD COLUMN IF NOT EXISTS item_number INTEGER",
             "ALTER TABLE order_items ADD COLUMN IF NOT EXISTS notes TEXT DEFAULT ''",
             "ALTER TABLE order_items ADD COLUMN IF NOT EXISTS sequence INTEGER DEFAULT 0",
+            "ALTER TABLE orders ADD COLUMN IF NOT EXISTS kot_number INTEGER",
             "CREATE TABLE IF NOT EXISTS section_menus (id SERIAL PRIMARY KEY, hotel_id INTEGER, section_name VARCHAR(100) NOT NULL, menu_number INTEGER DEFAULT 1, created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP, UNIQUE (hotel_id, section_name))",
             "CREATE TABLE IF NOT EXISTS hotel_menus (id SERIAL PRIMARY KEY, hotel_id INTEGER, menu_number INTEGER NOT NULL, name VARCHAR(100) NOT NULL, created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP, UNIQUE (hotel_id, menu_number))",
             
@@ -482,6 +505,28 @@ const syncSchema = async () => {
                         UNIQUE (hotel_id, menu_number)
                     )
                 `);
+                db.sqliteDb.exec(`
+                    CREATE TABLE IF NOT EXISTS table_sections (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT,
+                        hotel_id INTEGER,
+                        section_name TEXT NOT NULL,
+                        sort_order INTEGER,
+                        created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+                        UNIQUE (hotel_id, section_name)
+                    )
+                `);
+                db.sqliteDb.exec(`
+                    CREATE TABLE IF NOT EXISTS kot_logs (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT,
+                        hotel_id INTEGER,
+                        order_id INTEGER,
+                        kot_number INTEGER NOT NULL,
+                        kot_date TEXT NOT NULL,
+                        table_name TEXT,
+                        waiter_name TEXT,
+                        created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+                    )
+                `);
 
                 // Comprehensive table -> required columns audit for any legacy DB upgrade
                 const sqliteRequiredColumns = {
@@ -489,6 +534,7 @@ const syncSchema = async () => {
                         ['role', "TEXT DEFAULT 'owner'"],
                         ['hotel_id', 'INTEGER'],
                         ['app_language', "TEXT DEFAULT 'en'"],
+                        ['menu_language', 'TEXT'],
                         ['print_lang_kot', "TEXT DEFAULT 'en'"],
                         ['print_lang_bill', "TEXT DEFAULT 'en'"]
                     ],
@@ -558,7 +604,8 @@ const syncSchema = async () => {
                         ['source', "TEXT DEFAULT 'admin'"],
                         ['is_prepared', 'BOOLEAN DEFAULT 0'],
                         ['waiter_name', 'TEXT'],
-                        ['kot_sent_at', 'TIMESTAMP']
+                        ['kot_sent_at', 'TIMESTAMP'],
+                        ['kot_number', 'INTEGER']
                     ],
                     bills: [
                         ['order_id', 'INTEGER'],
@@ -634,6 +681,9 @@ const syncSchema = async () => {
                         ['cancellation_reason', 'TEXT'],
                         ['kot_status', "TEXT DEFAULT 'Not Printed'"],
                         ['billing_status', "TEXT DEFAULT 'Not Settled'"]
+                    ],
+                    table_sections: [
+                        ['sort_order', 'INTEGER']
                     ]
                 };
 
@@ -841,6 +891,26 @@ const syncSchema = async () => {
 
                 // Backfill sequence for order_items if 0 or null
                 db.sqliteDb.exec("UPDATE order_items SET sequence = id WHERE sequence IS NULL OR sequence = 0");
+
+                // Backfill table_sections in true initial table creation order (MIN(id))
+                try {
+                    const existingSections = db.sqliteDb.prepare(`
+                        SELECT hotel_id, COALESCE(NULLIF(floor, ''), 'Floor 1') as section_name
+                        FROM tables
+                        WHERE COALESCE(NULLIF(floor, ''), 'Floor 1') != 'Counter'
+                        GROUP BY hotel_id, COALESCE(NULLIF(floor, ''), 'Floor 1')
+                        ORDER BY MIN(id) ASC
+                    `).all();
+                    const insertSecStmt = db.sqliteDb.prepare(
+                        "INSERT OR IGNORE INTO table_sections (hotel_id, section_name) VALUES (?, ?)"
+                    );
+                    for (const sec of existingSections) {
+                        insertSecStmt.run(sec.hotel_id, sec.section_name);
+                    }
+                    db.sqliteDb.exec("UPDATE table_sections SET sort_order = id WHERE sort_order IS NULL");
+                } catch (secErr) {
+                    console.warn('[MIGRATION] Backfill table_sections note:', secErr.message);
+                }
             } catch (e) {
                 console.error('[MIGRATION] SQLite ensure column error:', e.message);
             }

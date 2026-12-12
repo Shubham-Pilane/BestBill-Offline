@@ -16,9 +16,13 @@ import {
     UserCircle
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
+import { useLanguage } from '../context/LanguageContext';
+import { getMenuLanguage, getLocalizedItemName } from '../utils/languageHelpers';
 
 const CancelOrders = () => {
     const { user } = useAuth();
+    const { menuLanguage } = useLanguage();
+    const resolvedMenuLang = getMenuLanguage(user, menuLanguage);
 
     // Pagination state (10 records per page)
     const [currentPage, setCurrentPage] = useState(1);
@@ -75,7 +79,7 @@ const CancelOrders = () => {
             const targetOrder = cancelledOrders.find(o => o.id === orderId);
             const translatedItems = (targetOrder?.parsedItems || []).map(item => ({
                 ...item,
-                name: user?.app_language === 'mr' ? (allItems.find(a => a.name === item.name)?.marathi_name || item.name) : item.name
+                name: getLocalizedItemName(item, resolvedMenuLang, allItems)
             }));
             
             await api.post(`/cancel-orders/${orderId}/print`, { translatedItems });
@@ -390,7 +394,7 @@ const CancelOrders = () => {
                                                     const price = parseFloat(item.price || 0);
                                                     return (
                                                         <tr key={idx} style={{ borderBottom: '1px solid var(--border-rgba-05)' }}>
-                                                            <td style={{ padding: '12px 16px', fontWeight: 800, color: 'var(--text-primary)' }}>{user?.app_language === 'mr' ? (allItems.find(a => a.name === item.name)?.marathi_name || item.name) : item.name}</td>
+                                                            <td style={{ padding: '12px 16px', fontWeight: 800, color: 'var(--text-primary)' }}>{getLocalizedItemName(item, resolvedMenuLang, allItems)}</td>
                                                             <td style={{ padding: '12px 16px', textAlign: 'center', fontWeight: 800, color: 'var(--text-primary)' }}>{qty}</td>
                                                             <td style={{ padding: '12px 16px', textAlign: 'right', color: 'var(--text-muted)' }}>₹{price.toFixed(2)}</td>
                                                             <td style={{ padding: '12px 16px', textAlign: 'right', fontWeight: 900, color: 'var(--text-primary)' }}>₹{(price * qty).toFixed(2)}</td>

@@ -132,6 +132,23 @@ function formatKOT(data) {
 
   builder.setFontNormal().bold(false).line('=', LINE_WIDTH);
 
+  if (data.kotNumber !== undefined && data.kotNumber !== null && data.kotNumber !== '') {
+    const kotNoLabel = isMarathi ? `केओटी क्र.: ${data.kotNumber}` : `KOT No: ${data.kotNumber}`;
+    if (isMarathi) {
+      const kotNoBuf = renderTextLineToRaster(kotNoLabel, { ...paperOpt, align: 'center', bold: true });
+      if (kotNoBuf.length > 0) {
+        builder.alignCenter();
+        builder.bufferList.push(kotNoBuf);
+        builder.bufferList.push(Buffer.from([0x0A]));
+      } else {
+        builder.alignCenter().setFontLarge().bold().text(mg + kotNoLabel).setFontNormal().bold(false);
+      }
+    } else {
+      builder.alignCenter().setFontLarge().bold().text(mg + kotNoLabel).setFontNormal().bold(false);
+    }
+    builder.alignLeft().line('-', LINE_WIDTH);
+  }
+
   if (isMarathi) {
     const tableBuf = renderTextLineToRaster(tStr, { ...paperOpt, align: 'left', bold: true });
     if (tableBuf.length > 0) {

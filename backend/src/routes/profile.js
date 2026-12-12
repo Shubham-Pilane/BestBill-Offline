@@ -24,7 +24,7 @@ router.get('/', authenticateToken, async (req, res) => {
   const userId = req.user.id;
   try {
     const result = await db.query(
-      'SELECT u.id, u.name, u.email, u.role, u.app_language, u.print_lang_kot, u.print_lang_bill, COALESCE(h.id, h2.id) as hotel_id, COALESCE(h.name, h2.name) as hotel_name, COALESCE(h.upi_id, h2.upi_id) as upi_id, COALESCE(h.printer_size, h2.printer_size) as printer_size, COALESCE(h.fssai_number, h2.fssai_number) as fssai_number, COALESCE(h.location, h2.location) as hotel_location, COALESCE(h.phone, h2.phone) as hotel_phone, COALESCE(h.gst_percentage, h2.gst_percentage) as gst_percentage, COALESCE(h.cgst_percentage, h2.cgst_percentage) as cgst_percentage, COALESCE(h.sgst_percentage, h2.sgst_percentage) as sgst_percentage FROM users u LEFT JOIN hotels h ON u.hotel_id = h.id LEFT JOIN hotels h2 ON h2.owner_id = u.id WHERE u.id = $1 LIMIT 1',
+      'SELECT u.id, u.name, u.email, u.role, u.app_language, COALESCE(u.menu_language, u.app_language, \'en\') as menu_language, (u.menu_language IS NOT NULL) as has_custom_menu_language, u.print_lang_kot, u.print_lang_bill, COALESCE(h.id, h2.id) as hotel_id, COALESCE(h.name, h2.name) as hotel_name, COALESCE(h.upi_id, h2.upi_id) as upi_id, COALESCE(h.printer_size, h2.printer_size) as printer_size, COALESCE(h.fssai_number, h2.fssai_number) as fssai_number, COALESCE(h.location, h2.location) as hotel_location, COALESCE(h.phone, h2.phone) as hotel_phone, COALESCE(h.gst_percentage, h2.gst_percentage) as gst_percentage, COALESCE(h.cgst_percentage, h2.cgst_percentage) as cgst_percentage, COALESCE(h.sgst_percentage, h2.sgst_percentage) as sgst_percentage FROM users u LEFT JOIN hotels h ON u.hotel_id = h.id LEFT JOIN hotels h2 ON h2.owner_id = u.id WHERE u.id = $1 LIMIT 1',
       [userId]
     );
     if (result.rows.length === 0) return res.status(404).json({ message: 'User not found' });
@@ -39,7 +39,7 @@ router.get('/', authenticateToken, async (req, res) => {
 
 // Update Profile
 router.put('/', authenticateToken, async (req, res) => {
-  const { name, email, password, upi_id, app_language, print_lang_kot, print_lang_bill } = req.body;
+  const { name, email, password, upi_id, app_language, menu_language, print_lang_kot, print_lang_bill } = req.body;
   const userId = req.user.id;
   const hotelId = req.user.hotel_id;
 
@@ -51,15 +51,15 @@ router.put('/', authenticateToken, async (req, res) => {
     }
 
     // Update user info
-    let userQuery = 'UPDATE users SET name = COALESCE($1, name), email = COALESCE($2, email), app_language = COALESCE($3, app_language), print_lang_kot = COALESCE($4, print_lang_kot), print_lang_bill = COALESCE($5, print_lang_bill)';
-    const userParams = [name, email, app_language, print_lang_kot, print_lang_bill];
+    let userQuery = 'UPDATE users SET name = COALESCE($1, name), email = COALESCE($2, email), app_language = COALESCE($3, app_language), menu_language = COALESCE($4, menu_language), print_lang_kot = COALESCE($5, print_lang_kot), print_lang_bill = COALESCE($6, print_lang_bill)';
+    const userParams = [name, email, app_language, menu_language, print_lang_kot, print_lang_bill];
 
     if (password) {
       const hashedPassword = await bcrypt.hash(password, 10);
-      userQuery += ', password = $6 WHERE id = $7';
+      userQuery += ', password = $7 WHERE id = $8';
       userParams.push(hashedPassword, userId);
     } else {
-      userQuery += ' WHERE id = $6';
+      userQuery += ' WHERE id = $7';
       userParams.push(userId);
     }
 
@@ -71,7 +71,7 @@ router.put('/', authenticateToken, async (req, res) => {
     }
     
     const updated = await db.query(
-      'SELECT u.name, u.email, u.role, u.app_language, u.print_lang_kot, u.print_lang_bill, h.id as hotel_id, h.name as hotel_name, h.upi_id, h.printer_size, h.subscription_valid_until, h.gst_percentage, h.cgst_percentage, h.sgst_percentage FROM users u LEFT JOIN hotels h ON u.id = h.owner_id WHERE u.id = $1',
+      'SELECT u.id, u.name, u.email, u.role, u.app_language, COALESCE(u.menu_language, u.app_language, \'en\') as menu_language, (u.menu_language IS NOT NULL) as has_custom_menu_language, u.print_lang_kot, u.print_lang_bill, COALESCE(h.id, h2.id) as hotel_id, COALESCE(h.name, h2.name) as hotel_name, COALESCE(h.upi_id, h2.upi_id) as upi_id, COALESCE(h.printer_size, h2.printer_size) as printer_size, COALESCE(h.fssai_number, h2.fssai_number) as fssai_number, COALESCE(h.location, h2.location) as hotel_location, COALESCE(h.phone, h2.phone) as hotel_phone, COALESCE(h.subscription_valid_until, h2.subscription_valid_until) as subscription_valid_until, COALESCE(h.gst_percentage, h2.gst_percentage) as gst_percentage, COALESCE(h.cgst_percentage, h2.cgst_percentage) as cgst_percentage, COALESCE(h.sgst_percentage, h2.sgst_percentage) as sgst_percentage FROM users u LEFT JOIN hotels h ON u.hotel_id = h.id LEFT JOIN hotels h2 ON u.id = h2.owner_id WHERE u.id = $1 LIMIT 1',
       [userId]
     );
     

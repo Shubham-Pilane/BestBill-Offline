@@ -331,6 +331,10 @@ const ExpenseManagement = () => {
                     fetchRevenueSummary();
                     setConfirmModal(prev => ({ ...prev, isOpen: false }));
                 } catch (err) {
+                    if (err?.isDeleteCancelled) {
+                        setConfirmModal(prev => ({ ...prev, isOpen: false }));
+                        return;
+                    }
                     toast.error('Failed to delete expense entry');
                 }
             }

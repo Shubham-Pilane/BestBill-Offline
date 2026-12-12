@@ -6,11 +6,16 @@ import { shareBillPDFViaWhatsApp } from '../utils/pdfBill';
 import { X, Plus, Minus, Receipt, Send, MessageSquare, MessageCircle, Utensils, Trash2, ChevronRight, IndianRupee, Clock, CheckCircle, Phone, ArrowLeft, RefreshCcw, Wallet, Printer, Search, ShoppingBag, ChevronUp, ChevronDown, ChevronsDown, Ticket, Ban, Edit2, Pin, FileText } from 'lucide-react';
 import { QRCodeCanvas } from 'qrcode.react';
 import { useAuth } from '../context/AuthContext';
+import { useLanguage } from '../context/LanguageContext';
+import { getMenuLanguage, getLocalizedItemName } from '../utils/languageHelpers';
 import SwapModal from '../components/SwapModal';
 // import { onUpdate } from '../services/socketService'; // Removed for PWA
 
 const MobileOrderModal = ({ table, onClose, initialMenu, allTables: passedTables }) => {
   const { user } = useAuth();
+  const { menuLanguage } = useLanguage();
+  const resolvedMenuLang = getMenuLanguage(user, menuLanguage);
+  const isMenuMarathi = resolvedMenuLang === 'mr';
   const targetMenuNumber = user?.multipleMenuEnabled ? (table?.menu_number || 1) : 1;
   const [isMobile, setIsMobile] = useState(typeof window !== 'undefined' && window.innerWidth < 768);
   const [categories, setCategories] = useState((!user?.multipleMenuEnabled && initialMenu?.categories) || []);
@@ -178,7 +183,7 @@ const MobileOrderModal = ({ table, onClose, initialMenu, allTables: passedTables
   const isParcelCounter = table?.table_number === 'Parcel Counter';
   const cancelOrdersEnabled = user?.cancelOrdersEnabled === true;
   const isWaiterAccessEnabled = user?.role === 'waiter' || user?.waiterModuleEnabled || localStorage.getItem('cfg_waiter_module') === 'true';
-  const showKotButton = (user?.simpleKotEnabled || user?.kotEnabled || isWaiterAccessEnabled) && !isTokenCounter;
+  const showKotButton = !isTokenCounter;
 
   useEffect(() => {
     const handleResize = () => setIsMobile(window.innerWidth < 768);
@@ -376,7 +381,7 @@ const MobileOrderModal = ({ table, onClose, initialMenu, allTables: passedTables
       newItems.push({ ...item, quantity: 1, menu_item_id: item.id, tempId: Date.now() });
     }
     setOrderItems(newItems);
-    toast.success(`+ ${item.name}`, { id: `add-${item.id}` });
+    toast.success(`+ ${getLocalizedItemName(item, resolvedMenuLang, allItems)}`, { id: `add-${item.id}` });
 
     try {
       const res = await api.post(`/tables/${table.id}/order`, {
@@ -958,7 +963,7 @@ const MobileOrderModal = ({ table, onClose, initialMenu, allTables: passedTables
                             <Plus size={14} color={isSelected ? '#ffffff' : '#0ea5e9'} />
                             <span style={{ textTransform: 'uppercase' }}>
                               {s.item_number ? `${s.item_number} - ` : ''}
-                              {user?.app_language === 'mr' ? (s.marathi_name || s.name) : s.name}
+                              {isMenuMarathi ? (s.marathi_name || s.name) : s.name}
                             </span>
                           </div>
                           <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
@@ -1056,7 +1061,7 @@ const MobileOrderModal = ({ table, onClose, initialMenu, allTables: passedTables
                       transition: 'all 0.15s'
                     }}
                   >
-                    {cat.name.toUpperCase()}
+                    {isMenuMarathi ? (cat.marathi_name || cat.name) : cat.name.toUpperCase()}
                   </button>
                 ))}
               </div>
@@ -1110,7 +1115,7 @@ const MobileOrderModal = ({ table, onClose, initialMenu, allTables: passedTables
                           >
                             <Pin size={15} fill={item.is_pinned === 1 ? '#f59e0b' : 'none'} color={item.is_pinned === 1 ? '#f59e0b' : 'var(--text-muted)'} />
                           </button>
-                        <span style={{ fontSize: '14px', fontWeight: 900, color: 'var(--text-primary)', textTransform: 'uppercase', letterSpacing: '0.01em' }}>{item.item_number ? `${item.item_number} - ` : ''}{item.name}</span>
+                        <span style={{ fontSize: '14px', fontWeight: 900, color: 'var(--text-primary)', textTransform: 'uppercase', letterSpacing: '0.01em' }}>{item.item_number ? `${item.item_number} - ` : ''}{isMenuMarathi ? (item.marathi_name || item.name) : item.name}</span>
                         <span style={{ fontSize: '9px', color: 'var(--text-secondary)', fontWeight: 800, backgroundColor: 'var(--bg-base)', padding: '2px 6px', borderRadius: '4px', textTransform: 'uppercase' }}>
                           {item.category_name || 'Item'}
                         </span>
@@ -1359,7 +1364,7 @@ const MobileOrderModal = ({ table, onClose, initialMenu, allTables: passedTables
                           ) : (
                             <>
                               <div style={{ color: 'var(--text-primary)', fontWeight: 800, fontSize: '13px', wordBreak: 'break-word', textTransform: 'uppercase' }}>
-                                {item.item_number ? `${item.item_number} - ` : ''}{item.name}
+                                {item.item_number ? `${item.item_number} - ` : ''}{getLocalizedItemName(item, resolvedMenuLang, allItems)}
                                 {item.notes && String(item.notes).trim() ? <span style={{ color: '#f59e0b', fontWeight: 700, marginLeft: '6px' }}>({String(item.notes).trim()})</span> : null}
                               </div>
                               <div style={{ color: 'var(--text-primary)', fontSize: '11px', fontWeight: 800, marginTop: '1px' }}>
@@ -1576,7 +1581,7 @@ const MobileOrderModal = ({ table, onClose, initialMenu, allTables: passedTables
                     onClick={sendToKitchen} 
                     style={{ width: '100%', padding: '14px', borderRadius: '12px', backgroundColor: '#f59e0b', color: '#ffffff', border: 'none', fontWeight: 900, fontSize: '14px', cursor: 'pointer', boxShadow: '0 4px 12px rgba(245, 158, 11, 0.2)' }}
                   >
-                    SEND TO KITCHEN
+                    PRINT KOT
                   </button>
 
                   {(cancelOrdersEnabled && (table.active_order_id || orderItems.length > 0)) && (
@@ -1659,7 +1664,7 @@ const MobileOrderModal = ({ table, onClose, initialMenu, allTables: passedTables
                           ) : (
                             <>
                               <div style={{ color: 'var(--text-primary)', fontWeight: 900, fontSize: '14px', wordBreak: 'break-word', textTransform: 'uppercase' }}>
-                                {item.item_number ? `${item.item_number} - ` : ''}{item.name}
+                                {item.item_number ? `${item.item_number} - ` : ''}{getLocalizedItemName(item, resolvedMenuLang, allItems)}
                                 {item.notes && String(item.notes).trim() ? <span style={{ color: '#f59e0b', fontWeight: 700, marginLeft: '6px' }}>({String(item.notes).trim()})</span> : null}
                               </div>
                               <div style={{ color: 'var(--text-primary)', fontSize: '12px', fontWeight: 900, marginTop: '2px' }}>
@@ -1922,7 +1927,7 @@ const MobileOrderModal = ({ table, onClose, initialMenu, allTables: passedTables
                       boxShadow: '0 4px 12px rgba(245, 158, 11, 0.2)' 
                     }}
                   >
-                    SEND TO KITCHEN
+                    PRINT KOT
                   </button>
 
                 {(cancelOrdersEnabled && (table.active_order_id || orderItems.length > 0)) && (
@@ -2007,7 +2012,7 @@ const MobileOrderModal = ({ table, onClose, initialMenu, allTables: passedTables
                       <div key={idx} style={{ marginBottom: '6px' }}>
                         <div style={{ display: 'grid', gridTemplateColumns: isMobile ? '1fr 60px 30px 70px' : '1fr 80px 60px 100px', fontSize: isMobile ? '12px' : '14px', fontWeight: 800, color: billData.is_paid ? '#ffffff' : 'var(--text-primary)' }}>
                           <span style={{ paddingRight: '8px' }}>
-                            {i.name}
+                            {getLocalizedItemName(i, resolvedMenuLang, allItems)}
                             {i.notes && String(i.notes).trim() ? <span style={{ color: '#fbbf24', fontStyle: 'italic', marginLeft: '6px' }}>({String(i.notes).trim()})</span> : null}
                           </span>
                           <span style={{ textAlign: 'right' }}>₹{Math.round(i.price)}</span>

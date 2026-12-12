@@ -1,6 +1,7 @@
 const express = require('express');
 const router = express.Router();
 const auth = require('../middleware/auth');
+const deletePasswordGuard = require('../middleware/deletePasswordGuard');
 const db = require('../db/db');
 const creditRepository = require('../repositories/creditRepository');
 const inventoryRepository = require('../repositories/inventoryRepository');
@@ -169,7 +170,7 @@ router.put('/vendors/:id', auth, async (req, res) => {
   }
 });
 
-router.delete('/vendors/:id', auth, async (req, res) => {
+router.delete('/vendors/:id', auth, deletePasswordGuard, async (req, res) => {
   try {
     const success = await inventoryRepository.deleteSupplier(req.user.hotel_id, req.params.id);
     if (!success) return res.status(404).json({ message: 'Vendor not found' });

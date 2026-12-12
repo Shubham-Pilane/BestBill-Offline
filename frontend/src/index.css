@@ -475,6 +475,17 @@ html, body {
       align-items: flex-start !important;
       gap: 20px !important;
   }
+
+  .hotel-title-left {
+      width: 100% !important;
+      flex: none !important;
+  }
+
+  .hotel-title-right {
+      width: 100% !important;
+      max-width: 100% !important;
+      align-items: flex-start !important;
+  }
   
   .stats-card {
       padding: 24px !important;

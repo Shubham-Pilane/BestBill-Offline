@@ -126,8 +126,8 @@ export const translations = {
 
     // Order Modal / Active Selection
     "active_selection": "Active Selection",
-    "send_to_kitchen": "SEND TO KITCHEN",
-    "settle_transaction": "SETTLE TRANSACTION",
+    "send_to_kitchen": "PRINT KOT",
+    "settle_transaction": "SETTLE & PRINT",
     "cancel_order": "CANCEL ORDER",
     "print_kot": "PRINT KOT",
     "settle_bill": "SETTLE BILL",
@@ -707,8 +707,8 @@ export const translations = {
 
     // Order Modal / Active Selection
     "active_selection": "निवडलेले पदार्थ",
-    "send_to_kitchen": "किचनला पाठवा",
-    "settle_transaction": "व्यवहार पूर्ण करा",
+    "send_to_kitchen": "KOT प्रिंट करा",
+    "settle_transaction": "बिल पूर्ण व प्रिंट करा",
     "cancel_order": "ऑर्डर रद्द करा",
     "print_kot": "KOT प्रिंट करा",
     "settle_bill": "बिल पूर्ण करा",

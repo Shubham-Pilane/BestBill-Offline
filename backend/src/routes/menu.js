@@ -1,6 +1,7 @@
 const express = require('express');
 const db = require('../db/db');
 const auth = require('../middleware/auth');
+const deletePasswordGuard = require('../middleware/deletePasswordGuard');
 const router = express.Router();
 
 // Helper to ensure default menus exist (Menu 1..4)
@@ -71,7 +72,7 @@ router.post('/menus', auth, async (req, res) => {
 });
 
 // Delete a menu definition
-router.delete('/menus/:menu_number', auth, async (req, res) => {
+router.delete('/menus/:menu_number', auth, deletePasswordGuard, async (req, res) => {
   try {
     const menuNum = parseInt(req.params.menu_number, 10);
     if (!menuNum || isNaN(menuNum)) {
@@ -169,7 +170,7 @@ router.put('/categories/:id', auth, async (req, res) => {
 });
 
 // Delete category
-router.delete('/categories/:id', auth, async (req, res) => {
+router.delete('/categories/:id', auth, deletePasswordGuard, async (req, res) => {
   const { id } = req.params;
   try {
     await db.query('DELETE FROM categories WHERE id = $1 AND hotel_id = $2', [id, req.user.hotel_id]);
@@ -361,7 +362,7 @@ router.put('/items/:id', auth, async (req, res) => {
 });
 
 // Delete menu item
-router.delete('/items/:id', auth, async (req, res) => {
+router.delete('/items/:id', auth, deletePasswordGuard, async (req, res) => {
   const { id } = req.params;
   try {
     await db.query('DELETE FROM menu_items WHERE id = $1', [id]);
@@ -573,7 +574,7 @@ router.post('/items/bulk', auth, async (req, res) => {
 });
 
 // Purge menu items and categories (supports purging a specific menu)
-router.delete('/purge-all', auth, async (req, res) => {
+router.delete('/purge-all', auth, deletePasswordGuard, async (req, res) => {
   const hotelId = req.user.hotel_id;
   const menuNum = parseInt(req.query.menu_number || req.body?.menu_number, 10);
   try {

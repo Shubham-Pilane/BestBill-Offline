@@ -260,8 +260,19 @@ export async function formatKOT(data, printerSize = '58mm') {
     .text('KITCHEN ORDER')
     .setFontNormal()
     .bold(false)
-    .line('=', LINE_WIDTH)
-    .alignLeft()
+    .line('=', LINE_WIDTH);
+
+  if (data.kotNumber !== undefined && data.kotNumber !== null && data.kotNumber !== '') {
+    builder.alignCenter()
+      .setFontLarge()
+      .bold()
+      .text(`KOT NO: ${data.kotNumber}`)
+      .setFontNormal()
+      .bold(false)
+      .line('-', LINE_WIDTH);
+  }
+
+  builder.alignLeft()
     .bold();
 
   wordWrap(tStr, LINE_WIDTH).forEach(l => builder.text(l));

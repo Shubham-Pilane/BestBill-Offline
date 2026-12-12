@@ -8,6 +8,8 @@ import { PlusCircle, Table as TableIcon, LayoutGrid, Search, X, Hash, Trash2, Re
 import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
 import SwapModal from '../components/SwapModal';
+import TableCardSizeToggle from '../components/TableCardSizeToggle';
+import SectionReorderButtons, { swapSectionOrderInTables } from '../components/SectionReorderButtons';
 
 const Dashboard = () => {
   const { user } = useAuth();
@@ -39,6 +41,7 @@ const Dashboard = () => {
   const [timeRemainingStr, setTimeRemainingStr] = useState('');
   const [showCreateDropdown, setShowCreateDropdown] = useState(false);
   const [tableSearchQuery, setTableSearchQuery] = useState('');
+  const [reorderingSection, setReorderingSection] = useState(false);
 
   const tableCardSize = user?.tableCardSize || user?.table_card_size || (typeof window !== 'undefined' && localStorage.getItem('cfg_table_card_size')) || 'big';
   const isSmall = tableCardSize === 'small';
@@ -91,6 +94,31 @@ const Dashboard = () => {
     const interval = setInterval(updateTimer, 1000);
     return () => clearInterval(interval);
   }, [subStatus]);
+
+  const handleMoveSection = async (floorName, direction) => {
+    const idx = floors.indexOf(floorName);
+    const targetIdx = direction === 'up' ? idx - 1 : idx + 1;
+    if (idx === -1 || targetIdx < 0 || targetIdx >= floors.length || reorderingSection) return;
+
+    const targetFloor = floors[targetIdx];
+    const previousTables = tables;
+    setTables((prev) => swapSectionOrderInTables(prev, floorName, targetFloor));
+    setReorderingSection(true);
+
+    try {
+      await api.post('/tables/sections/reorder', {
+        sectionName: floorName,
+        swapWithSection: targetFloor,
+        direction
+      });
+    } catch (err) {
+      console.error('Failed to reorder section:', err);
+      setTables(previousTables);
+      toast.error('Failed to save section order');
+    } finally {
+      setReorderingSection(false);
+    }
+  };
 
   const fetchTables = async (isSilent = false) => {
     try {
@@ -218,6 +246,11 @@ const Dashboard = () => {
       setDeleteConfirmOpen(false);
       setTableToDelete(null);
     } catch (err) {
+      if (err?.isDeleteCancelled) {
+        setDeleteConfirmOpen(false);
+        setTableToDelete(null);
+        return;
+      }
       toast.error('Deletion failed');
     }
   };
@@ -230,7 +263,10 @@ const Dashboard = () => {
     
     const loadingToast = toast.loading('Calculating sequence holes...');
     try {
-      const existingInFloor = new Set(tables.filter(t => t.floor === newTableFloor).map(t => parseInt(t.table_number)).filter(n => !isNaN(n)));
+      const floorToCreate = String(newTableFloor || '').trim();
+      if (!floorToCreate) return toast.error('Please enter or select a floor/section name', { id: loadingToast });
+
+      const existingInFloor = new Set(tables.filter(t => t.floor === floorToCreate).map(t => parseInt(t.table_number)).filter(n => !isNaN(n)));
       
       const newTableNumbers = [];
       let currentCheck = 1;
@@ -242,10 +278,12 @@ const Dashboard = () => {
         currentCheck++;
       }
       
-      await api.post('/tables/batch', { tableNumbers: newTableNumbers, floor: newTableFloor });
+      await api.post('/tables/batch', { tableNumbers: newTableNumbers, floor: floorToCreate });
       fetchTables();
       setAddTableOpen(false);
-      toast.success(`${count} tables added to ${newTableFloor}!`, { id: loadingToast });
+      setIsCustomFloor(false);
+      setCustomFloorName('');
+      toast.success(`${count} tables added to ${floorToCreate}!`, { id: loadingToast });
     } catch (err) {
       toast.error('Error adding tables', { id: loadingToast });
     }
@@ -387,17 +425,14 @@ const Dashboard = () => {
     return Array.from(new Set([...defaultFloors, ...floorsInTables]));
   }, [tables]);
 
-  const floorOrder = (name) => {
-    if (name.startsWith('Floor ')) return parseInt(name.replace('Floor ', '')) || 99;
-    if (name === 'Main Hall') return 100;
-    if (name === 'Party Hall') return 101;
-    if (name === 'Rooftop') return 102;
-    if (name === 'Garden') return 103;
-    if (name === 'Family Section') return 104;
-    return 200;
-  };
-
-  const floors = useMemo(() => Object.keys(groupedTables).sort((a, b) => floorOrder(a) - floorOrder(b)), [groupedTables]);
+  const floors = useMemo(() => {
+    const getSectionRank = (floorName) => {
+      const list = groupedTables[floorName] || [];
+      const orders = list.map(t => Number(t.section_order ?? t.id ?? 999999));
+      return orders.length > 0 ? Math.min(...orders) : 999999;
+    };
+    return Object.keys(groupedTables).sort((a, b) => getSectionRank(a) - getSectionRank(b));
+  }, [groupedTables]);
 
   if (loading) return (
     <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', minHeight: '400px' }}>
@@ -409,11 +444,12 @@ const Dashboard = () => {
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '24px', width: '100%', maxWidth: '1440px', overflow: 'hidden' }}>
       {/* Hotel & Subscription Branding Area */}
-      <div className="hotel-title-section" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: '20px' }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: '24px' }}>
+      <div className="hotel-title-section" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'nowrap', gap: '20px', width: '100%' }}>
+        <div className="hotel-title-left" style={{ display: 'flex', alignItems: 'center', gap: '20px', flex: '1 1 0%', minWidth: 0 }}>
           <div className="mobile-compact-icon" style={{ 
             width: '64px', 
             height: '64px', 
+            flexShrink: 0,
             backgroundColor: 'rgba(14, 165, 233, 0.1)', 
             borderRadius: '20px', 
             display: 'flex', 
@@ -423,9 +459,9 @@ const Dashboard = () => {
           }}>
             <Hotel color="#0ea5e9" size={32} />
           </div>
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
-            <h1 className="hotel-name-title" style={{fontSize: '36px', fontWeight: 950, color: 'var(--text-primary)', margin: 0, letterSpacing: '-0.02em' }}>{user?.hotel_name || 'BestBill Hotel'}</h1>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', color: 'var(--text-muted)', fontSize: '12px', fontWeight: 700 }}>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '4px', minWidth: 0, flex: 1 }}>
+            <h1 className="hotel-name-title" style={{fontSize: 'clamp(24px, 2.4vw, 36px)', lineHeight: 1.15, wordBreak: 'break-word', fontWeight: 950, color: 'var(--text-primary)', margin: 0, letterSpacing: '-0.02em' }}>{user?.hotel_name || 'BestBill Hotel'}</h1>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', color: 'var(--text-muted)', fontSize: '12px', fontWeight: 700, flexWrap: 'wrap' }}>
               <span>Owner: {user?.name || 'A'}</span>
               <div style={{ width: '4px', height: '4px', borderRadius: '50%', backgroundColor: 'var(--bg-border)' }}></div>
               <span style={{ color: '#10b981' }}>Active Session</span>
@@ -433,11 +469,11 @@ const Dashboard = () => {
           </div>
         </div>
 
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '12px', alignItems: 'flex-end' }}>
+        <div className="hotel-title-right" style={{ display: 'flex', flexDirection: 'column', gap: '10px', alignItems: 'flex-end', flexShrink: 0, maxWidth: '55%' }}>
           {/* Current Date */}
           <div className="mobile-hidden" style={{ display: 'flex', flexDirection: 'column', gap: '4px', alignItems: 'flex-end' }}>
             <span style={{ fontSize: '10px', fontWeight: 900, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.1em' }}>Current Date</span>
-            <span style={{fontSize: '16px', fontWeight: 800, color: 'var(--text-primary)', whiteSpace: 'nowrap' }}>
+            <span style={{fontSize: 'clamp(13px, 1.25vw, 16px)', fontWeight: 800, color: 'var(--text-primary)', whiteSpace: 'nowrap' }}>
               {new Date().toLocaleDateString('en-US', { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' })}
             </span>
           </div>
@@ -447,14 +483,17 @@ const Dashboard = () => {
             <div style={{ 
               display: 'flex',
               alignItems: 'center',
-              gap: '12px',
+              justifyContent: 'flex-end',
+              flexWrap: 'wrap',
+              gap: '6px 12px',
               backgroundColor: 'var(--glass-card-bg)',
               border: '1px solid var(--bg-border)',
               borderRadius: '12px',
               padding: '6px 12px',
               fontSize: '12px',
               color: 'var(--text-secondary)',
-              fontWeight: 700
+              fontWeight: 700,
+              maxWidth: '100%'
             }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
                 <span style={{ color: 'var(--text-muted)', fontSize: '9px', fontWeight: 900, textTransform: 'uppercase', letterSpacing: '0.05em' }}>Plan:</span>
@@ -624,6 +663,7 @@ const Dashboard = () => {
               </button>
             )}
           </div>
+          <TableCardSizeToggle />
         </div>
         {isOwner && (
           <div style={{ position: 'relative' }}>
@@ -871,7 +911,15 @@ const Dashboard = () => {
              const tableCount = floorTables.length;
              return (
                <div key={floor} style={{ display: 'flex', flexDirection: 'column', gap: '24px' }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '16px' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+                     <SectionReorderButtons
+                       sectionName={floor}
+                       isFirst={floorIndex === 0}
+                       isLast={floorIndex === floors.length - 1}
+                       disabled={reorderingSection}
+                       onMoveUp={() => handleMoveSection(floor, 'up')}
+                       onMoveDown={() => handleMoveSection(floor, 'down')}
+                     />
                      <h2 style={{ fontSize: '18px', fontWeight: 900, color: 'var(--text-secondary)', letterSpacing: '0.05em', margin: 0, textTransform: 'uppercase' }}>{floor}</h2>
                      <div style={{ flex: 1, height: '2px', backgroundColor: 'var(--bg-border)' }}></div>
                      <span style={{ fontSize: '12px', color: 'var(--text-muted)', fontWeight: 800 }}>{tableCount} TABLES</span>

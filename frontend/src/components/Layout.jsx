@@ -134,7 +134,7 @@ const Layout = ({ children }) => {
           { name: 'Profile Settings', path: '/profile', icon: <UserCircle size={20} /> },
         ];
 
-  const kotEnabled = user?.kotEnabled || false;
+  const kotEnabled = true;
 
   const navItems = baseNavItems.filter(item => {
     if (item.path === '/kitchen-kot' && !kotEnabled) return false;

@@ -2,6 +2,9 @@ import { useState, useEffect, useRef, useMemo } from 'react';
 import api from '../services/api';
 import { toast } from 'react-hot-toast';
 import { playInternalChime } from '../components/Layout';
+import { useAuth } from '../context/AuthContext';
+import { useLanguage } from '../context/LanguageContext';
+import { getMenuLanguage, getLocalizedItemName } from '../utils/languageHelpers';
 import { 
   ChefHat, 
   Clock, 
@@ -21,6 +24,9 @@ import {
 } from 'lucide-react';
 
 const KitchenKOT = () => {
+    const { user } = useAuth();
+    const { menuLanguage } = useLanguage();
+    const resolvedMenuLang = getMenuLanguage(user, menuLanguage);
     const [orders, setOrders] = useState([]);
     const [loading, setLoading] = useState(true);
     const [dateFilter, setDateFilter] = useState('today'); // 'today', 'yesterday', 'all'
@@ -475,7 +481,7 @@ const KitchenKOT = () => {
                                                         fontWeight: 600,
                                                         color: 'var(--text-primary)'
                                                     }}>
-                                                        <span>{item.name}</span>
+                                                        <span>{getLocalizedItemName(item, resolvedMenuLang)}</span>
                                                         <span style={{ color: themeColor, fontWeight: 800 }}>x{item.quantity}</span>
                                                     </div>
                                                 ))}

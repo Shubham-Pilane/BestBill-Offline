@@ -139,6 +139,7 @@ const Lodging = () => {
       toast.success('Room removed');
       fetchRooms();
     } catch (err) {
+      if (err?.isDeleteCancelled) return;
       toast.error('Deletion failed');
     }
   };

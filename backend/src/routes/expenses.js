@@ -1,6 +1,7 @@
 const express = require('express');
 const db = require('../db/db');
 const auth = require('../middleware/auth');
+const deletePasswordGuard = require('../middleware/deletePasswordGuard');
 const inventoryRepository = require('../repositories/inventoryRepository');
 const router = express.Router();
 
@@ -329,7 +330,7 @@ router.get('/revenue-summary', auth, async (req, res) => {
 });
 
 // 7. Delete an expense
-router.delete('/:id', auth, async (req, res) => {
+router.delete('/:id', auth, deletePasswordGuard, async (req, res) => {
     const { id } = req.params;
     try {
         const deleteRes = await db.query(

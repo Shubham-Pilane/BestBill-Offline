@@ -29,6 +29,7 @@ router.get('/orders', auth, async (req, res) => {
          o.source,
          o.waiter_name,
          o.kot_sent_at,
+         o.kot_number,
          o.is_prepared,
          t.table_number,
          t.floor as table_floor
@@ -130,7 +131,7 @@ router.post('/orders/:orderId/reprint', auth, async (req, res) => {
   const { orderId } = req.params;
   try {
     const orderRes = await db.query(
-      `SELECT o.id as order_id, o.waiter_name, o.guest_note, o.kot_sent_at,
+      `SELECT o.id as order_id, o.waiter_name, o.guest_note, o.kot_sent_at, o.kot_number,
               t.table_number, t.floor as table_floor
        FROM orders o
        JOIN tables t ON o.table_id = t.id
@@ -158,14 +159,14 @@ router.post('/orders/:orderId/reprint', auth, async (req, res) => {
     }
 
     const userRes = await db.query(
-      'SELECT app_language, print_lang_kot FROM users WHERE id = $1',
+      'SELECT app_language, menu_language, print_lang_kot FROM users WHERE id = $1',
       [req.user.id]
     );
 
-    let printLangKot = (userRes && userRes.rows.length > 0) ? userRes.rows[0].print_lang_kot : 'en';
-    const appLang = (userRes && userRes.rows.length > 0) ? userRes.rows[0].app_language : 'en';
-    if (appLang === 'en') printLangKot = 'en';
-    if (appLang === 'mr') printLangKot = 'mr';
+    const uRow = (userRes && userRes.rows.length > 0) ? userRes.rows[0] : {};
+    const appLang = uRow.app_language || 'en';
+    const resolvedMenuLang = uRow.menu_language || (appLang === 'mr' ? 'mr' : 'en');
+    const printLangKot = uRow.menu_language ? resolvedMenuLang : (appLang === 'hinglish' ? (uRow.print_lang_kot || 'en') : resolvedMenuLang);
 
     const printItems = itemsRes.rows.map(item => ({
       name: printLangKot === 'mr' ? (item.marathi_name || item.name) : item.name,
@@ -184,6 +185,7 @@ router.post('/orders/:orderId/reprint', auth, async (req, res) => {
       items: printItems,
       notes: orderRow.guest_note ? `${orderRow.guest_note}\n*** REPRINT KOT ***` : '*** REPRINT KOT ***',
       lang: printLangKot,
+      kotNumber: orderRow.kot_number || undefined,
       isReprint: true
     });
 

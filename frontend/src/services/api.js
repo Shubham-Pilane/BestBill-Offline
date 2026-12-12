@@ -1,4 +1,5 @@
 import axios from 'axios';
+import { requestDeletePassword } from '../utils/deleteAuth';
 
 let apiBaseURL = import.meta.env.VITE_API_URL || 'http://localhost:5000/api';
 
@@ -22,10 +23,29 @@ api.interceptors.request.use((config) => {
   return config;
 });
 
-// Handle 401 Unauthorized and 403 Forbidden/Revoked errors
+// Handle 401 Unauthorized, 403 Forbidden/Revoked errors, and Delete Password prompts
 api.interceptors.response.use(
   (response) => response,
-  (error) => {
+  async (error) => {
+    const originalRequest = error.config;
+    if (
+      error.response?.status === 400 &&
+      error.response?.data?.requiresDeletePassword &&
+      originalRequest &&
+      !originalRequest._deleteRetried
+    ) {
+      const verifiedPassword = await requestDeletePassword();
+      if (!verifiedPassword) {
+        const cancelErr = new Error('Delete cancelled');
+        cancelErr.isDeleteCancelled = true;
+        return Promise.reject(cancelErr);
+      }
+      originalRequest._deleteRetried = true;
+      originalRequest.headers = originalRequest.headers || {};
+      originalRequest.headers['x-delete-password'] = verifiedPassword;
+      return api.request(originalRequest);
+    }
+
     if (error.response?.status === 401 || error.response?.status === 403) {
       const data = error.response?.data;
       const type = data?.message || 'SERVICE_BLOCKED';

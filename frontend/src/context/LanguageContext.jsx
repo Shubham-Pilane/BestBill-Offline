@@ -7,10 +7,18 @@ export const LanguageProvider = ({ children }) => {
     const [language, setLanguageState] = useState(() => {
         return localStorage.getItem('app_language') || 'en';
     });
+    const [menuLanguage, setMenuLanguageState] = useState(() => {
+        return localStorage.getItem('menu_language') || localStorage.getItem('app_language') || 'en';
+    });
 
     const setLanguage = (lang) => {
         setLanguageState(lang);
         localStorage.setItem('app_language', lang);
+    };
+
+    const setMenuLanguage = (lang) => {
+        setMenuLanguageState(lang);
+        localStorage.setItem('menu_language', lang);
     };
 
     const t = (key, fallbackText) => {
@@ -25,7 +33,7 @@ export const LanguageProvider = ({ children }) => {
     };
 
     return (
-        <LanguageContext.Provider value={{ language, setLanguage, t }}>
+        <LanguageContext.Provider value={{ language, setLanguage, menuLanguage, setMenuLanguage, t }}>
             {children}
         </LanguageContext.Provider>
     );

@@ -15,20 +15,30 @@ export const AuthProvider = ({ children }) => {
       // Fetch latest profile & hotel details from backend DB to overwrite stale localStorage cache
       api.get('/profile').then(res => {
         if (res.data && res.data.user) {
+          const prof = res.data.user;
+          const syncedAppLang = prof.app_language === 'mr' ? 'mr' : 'en';
+          const syncedMenuLang = prof.menu_language || syncedAppLang;
+          localStorage.setItem('app_language', syncedAppLang);
+          localStorage.setItem('menu_language', syncedMenuLang);
           api.get('/auth/subscription-status').then(subRes => {
             const freshUser = {
               ...parsed,
-              name: res.data.user.name || parsed.name,
-              email: res.data.user.email || parsed.email,
-              hotel_name: res.data.user.hotel_name || parsed.hotel_name,
-              hotel_location: res.data.user.hotel_location || parsed.hotel_location,
-              hotel_phone: res.data.user.hotel_phone || parsed.hotel_phone,
-              upi_id: res.data.user.upi_id || parsed.upi_id,
-              gst_percentage: res.data.user.gst_percentage ?? parsed.gst_percentage,
-              cgst_percentage: res.data.user.cgst_percentage ?? parsed.cgst_percentage ?? 0,
-              sgst_percentage: res.data.user.sgst_percentage ?? parsed.sgst_percentage ?? 0,
-              fssai_number: res.data.user.fssai_number || parsed.fssai_number,
-              tableCardSize: res.data.user.tableCardSize || res.data.user.table_card_size || parsed.tableCardSize || parsed.table_card_size || localStorage.getItem('cfg_table_card_size') || 'big',
+              name: prof.name || parsed.name,
+              email: prof.email || parsed.email,
+              app_language: prof.app_language || parsed.app_language || 'en',
+              menu_language: prof.menu_language || syncedMenuLang,
+              has_custom_menu_language: prof.has_custom_menu_language ?? parsed.has_custom_menu_language ?? false,
+              print_lang_kot: prof.print_lang_kot || parsed.print_lang_kot || 'en',
+              print_lang_bill: prof.print_lang_bill || parsed.print_lang_bill || 'en',
+              hotel_name: prof.hotel_name || parsed.hotel_name,
+              hotel_location: prof.hotel_location || parsed.hotel_location,
+              hotel_phone: prof.hotel_phone || parsed.hotel_phone,
+              upi_id: prof.upi_id || parsed.upi_id,
+              gst_percentage: prof.gst_percentage ?? parsed.gst_percentage,
+              cgst_percentage: prof.cgst_percentage ?? parsed.cgst_percentage ?? 0,
+              sgst_percentage: prof.sgst_percentage ?? parsed.sgst_percentage ?? 0,
+              fssai_number: prof.fssai_number || parsed.fssai_number,
+              tableCardSize: prof.tableCardSize || prof.table_card_size || parsed.tableCardSize || parsed.table_card_size || localStorage.getItem('cfg_table_card_size') || 'big',
               licenseWarning: subRes.data.warning,
               offlineDays: subRes.data.offlineDays
             };
@@ -37,17 +47,22 @@ export const AuthProvider = ({ children }) => {
           }).catch(() => {
             const freshUser = {
               ...parsed,
-              name: res.data.user.name || parsed.name,
-              email: res.data.user.email || parsed.email,
-              hotel_name: res.data.user.hotel_name || parsed.hotel_name,
-              hotel_location: res.data.user.hotel_location || parsed.hotel_location,
-              hotel_phone: res.data.user.hotel_phone || parsed.hotel_phone,
-              upi_id: res.data.user.upi_id || parsed.upi_id,
-              gst_percentage: res.data.user.gst_percentage ?? parsed.gst_percentage,
-              cgst_percentage: res.data.user.cgst_percentage ?? parsed.cgst_percentage ?? 0,
-              sgst_percentage: res.data.user.sgst_percentage ?? parsed.sgst_percentage ?? 0,
-              fssai_number: res.data.user.fssai_number || parsed.fssai_number,
-              tableCardSize: res.data.user.tableCardSize || res.data.user.table_card_size || parsed.tableCardSize || parsed.table_card_size || localStorage.getItem('cfg_table_card_size') || 'big',
+              name: prof.name || parsed.name,
+              email: prof.email || parsed.email,
+              app_language: prof.app_language || parsed.app_language || 'en',
+              menu_language: prof.menu_language || syncedMenuLang,
+              has_custom_menu_language: prof.has_custom_menu_language ?? parsed.has_custom_menu_language ?? false,
+              print_lang_kot: prof.print_lang_kot || parsed.print_lang_kot || 'en',
+              print_lang_bill: prof.print_lang_bill || parsed.print_lang_bill || 'en',
+              hotel_name: prof.hotel_name || parsed.hotel_name,
+              hotel_location: prof.hotel_location || parsed.hotel_location,
+              hotel_phone: prof.hotel_phone || parsed.hotel_phone,
+              upi_id: prof.upi_id || parsed.upi_id,
+              gst_percentage: prof.gst_percentage ?? parsed.gst_percentage,
+              cgst_percentage: prof.cgst_percentage ?? parsed.cgst_percentage ?? 0,
+              sgst_percentage: prof.sgst_percentage ?? parsed.sgst_percentage ?? 0,
+              fssai_number: prof.fssai_number || parsed.fssai_number,
+              tableCardSize: prof.tableCardSize || prof.table_card_size || parsed.tableCardSize || parsed.table_card_size || localStorage.getItem('cfg_table_card_size') || 'big',
             };
             localStorage.setItem('user', JSON.stringify(freshUser));
             setUser(freshUser);
@@ -62,6 +77,10 @@ export const AuthProvider = ({ children }) => {
     const res = await api.post('/auth/login', { email, password });
     localStorage.setItem('token', res.data.token);
     localStorage.setItem('user', JSON.stringify(res.data.user));
+    const appLang = res.data.user?.app_language === 'mr' ? 'mr' : 'en';
+    const menuLang = res.data.user?.menu_language || appLang;
+    localStorage.setItem('app_language', appLang);
+    localStorage.setItem('menu_language', menuLang);
     setUser(res.data.user);
     return res.data;
   };

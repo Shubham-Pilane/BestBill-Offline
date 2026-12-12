@@ -408,11 +408,11 @@ router.post('/:id/print', auth, async (req, res) => {
       [billData.order_id]
     );
 
-    const userQuery = await db.query('SELECT app_language, print_lang_bill FROM users WHERE id = $1', [req.user.id]);
-    let printLangBill = userQuery.rows[0]?.print_lang_bill || 'en';
-    const appLang = userQuery.rows[0]?.app_language || 'en';
-    if (appLang === 'en') printLangBill = 'en';
-    if (appLang === 'mr') printLangBill = 'mr';
+    const userQuery = await db.query('SELECT app_language, menu_language, print_lang_bill FROM users WHERE id = $1', [req.user.id]);
+    const uRow = userQuery.rows[0] || {};
+    const appLang = uRow.app_language || 'en';
+    const resolvedMenuLang = uRow.menu_language || (appLang === 'mr' ? 'mr' : 'en');
+    const printLangBill = uRow.menu_language ? resolvedMenuLang : (appLang === 'hinglish' ? (uRow.print_lang_bill || 'en') : resolvedMenuLang);
 
     // Resolve table name
     let tableName = 'Parcel';

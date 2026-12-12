@@ -1,6 +1,7 @@
 const express = require('express');
 const router = express.Router();
 const auth = require('../middleware/auth');
+const deletePasswordGuard = require('../middleware/deletePasswordGuard');
 const db = require('../db/db');
 const inventoryRepository = require('../repositories/inventoryRepository');
 const inventoryService = require('../services/inventoryService');
@@ -39,7 +40,7 @@ router.put('/categories/:id', auth, async (req, res) => {
   }
 });
 
-router.delete('/categories/:id', auth, async (req, res) => {
+router.delete('/categories/:id', auth, deletePasswordGuard, async (req, res) => {
   try {
     const success = await inventoryRepository.deleteCategory(req.user.hotel_id, req.params.id);
     if (!success) return res.status(404).json({ message: 'Category not found' });
@@ -172,7 +173,7 @@ router.put('/items/:id', auth, async (req, res) => {
   }
 });
 
-router.delete('/items/:id', auth, async (req, res) => {
+router.delete('/items/:id', auth, deletePasswordGuard, async (req, res) => {
   try {
     const success = await inventoryRepository.deleteItem(req.user.hotel_id, req.params.id);
     if (!success) return res.status(404).json({ message: 'Item not found' });
@@ -214,7 +215,7 @@ router.put('/suppliers/:id', auth, async (req, res) => {
   }
 });
 
-router.delete('/suppliers/:id', auth, async (req, res) => {
+router.delete('/suppliers/:id', auth, deletePasswordGuard, async (req, res) => {
   try {
     const success = await inventoryRepository.deleteSupplier(req.user.hotel_id, req.params.id);
     if (!success) return res.status(404).json({ message: 'Supplier not found' });
@@ -315,7 +316,7 @@ router.get('/recipes/product/:productId', auth, async (req, res) => {
   }
 });
 
-router.delete('/recipes/:id', auth, async (req, res) => {
+router.delete('/recipes/:id', auth, deletePasswordGuard, async (req, res) => {
   try {
     const success = await inventoryRepository.deleteRecipe(req.user.hotel_id, req.params.id);
     if (!success) return res.status(404).json({ message: 'Recipe not found' });

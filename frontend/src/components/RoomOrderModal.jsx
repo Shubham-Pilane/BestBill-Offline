@@ -4,8 +4,13 @@ import { toast } from 'react-hot-toast';
 import { X, Plus, Minus, Receipt, Send, MessageSquare, Utensils, Trash2, ChevronRight, ChevronsDown, IndianRupee, Clock, CheckCircle, Phone, ArrowLeft, RefreshCcw, Wallet, Printer, Search, User, Calendar, Bed, MessageCircle } from 'lucide-react';
 import { QRCodeCanvas } from 'qrcode.react';
 import { useAuth } from '../context/AuthContext';
+import { useLanguage } from '../context/LanguageContext';
+import { getMenuLanguage, getLocalizedItemName } from '../utils/languageHelpers';
 const RoomOrderModal = ({ room, onClose, onRefresh, initialMenu }) => {
   const { user } = useAuth();
+  const { menuLanguage } = useLanguage();
+  const resolvedMenuLang = getMenuLanguage(user, menuLanguage);
+  const isMenuMarathi = resolvedMenuLang === 'mr';
   const [categories, setCategories] = useState(initialMenu?.categories || []);
   const [allItems, setAllItems] = useState([]);
   const [items, setItems] = useState([]);
@@ -99,7 +104,7 @@ const RoomOrderModal = ({ room, onClose, onRefresh, initialMenu }) => {
 
   const fetchAllMenu = async () => {
     try {
-      const appLang = localStorage.getItem('app_language') || 'en';
+      const appLang = getMenuLanguage(user, menuLanguage);
       const res = await api.get(`/menu/items?lang=${appLang}`);
       setAllItems(res.data || []);
     } catch (err) {
@@ -140,11 +145,18 @@ const RoomOrderModal = ({ room, onClose, onRefresh, initialMenu }) => {
       const query = searchQuery.toLowerCase().replace(/\s/g, '');
       filtered = filtered.filter(i => {
         const name = i.name.toLowerCase();
+        const marathiName = (i.marathi_name || '').toLowerCase();
         const categoryName = (i.category_name || '').toLowerCase();
-        if (name.includes(searchQuery.toLowerCase()) || categoryName.includes(searchQuery.toLowerCase())) return true;
+        if (name.includes(searchQuery.toLowerCase()) || marathiName.includes(searchQuery.toLowerCase()) || categoryName.includes(searchQuery.toLowerCase())) return true;
         
         let patternIdx = 0;
         for (let char of name) {
+          if (char === query[patternIdx]) patternIdx++;
+          if (patternIdx === query.length) return true;
+        }
+
+        patternIdx = 0;
+        for (let char of marathiName) {
           if (char === query[patternIdx]) patternIdx++;
           if (patternIdx === query.length) return true;
         }
@@ -180,7 +192,7 @@ const RoomOrderModal = ({ room, onClose, onRefresh, initialMenu }) => {
       newItems.push({ ...item, quantity: 1, menu_item_id: item.id, tempId: Date.now() });
     }
     setOrderItems(newItems);
-    toast.success(`+ ${item.name}`, { id: `add-${item.id}` });
+    toast.success(`+ ${getLocalizedItemName(item, resolvedMenuLang, allItems)}`, { id: `add-${item.id}` });
     
     try {
       const res = await api.post(`/rooms/${room.id}/order`, {
@@ -398,7 +410,7 @@ const RoomOrderModal = ({ room, onClose, onRefresh, initialMenu }) => {
     msg += `\n`;
     msg += `Room: ${room.room_number}\nGuest: ${room.guest_name}\nBill No: #${billData.bill_number || billData.id}\n`;
     msg += `\n*Items:*\n• Room Charge: ₹${billData.room_charge}\n`;
-    (billData.items || []).forEach(i => msg += `• ${i.name} x ${i.quantity} = ₹${(i.price * i.quantity).toFixed(2)}\n`);
+    (billData.items || []).forEach(i => msg += `• ${getLocalizedItemName(i, resolvedMenuLang, allItems)} x ${i.quantity} = ₹${(i.price * i.quantity).toFixed(2)}\n`);
     msg += `\n*GRAND TOTAL: ₹${parseFloat(billData.final_amount).toFixed(2)}*\n\n*Thank you for staying with us!* - ${(user?.hotel_name || 'BestBill').toUpperCase()}`;
     const cleanPhone = customerPhone.replace(/\D/g, '');
     const finalPhone = cleanPhone.length === 10 ? `91${cleanPhone}` : cleanPhone;
@@ -440,7 +452,7 @@ const RoomOrderModal = ({ room, onClose, onRefresh, initialMenu }) => {
                 <div className="category-bar-container" style={{ display: 'flex', gap: '10px', overflowX: 'auto', flex: 1, paddingBottom: '4px', minWidth: 0 }}>
                    <button onClick={() => { setSelectedCategory('all'); setCurrentPage(1); }} style={{padding: '10px 20px', borderRadius: '12px', border: 'none', backgroundColor: selectedCategory === 'all' ? '#0ea5e9' : 'var(--bg-border)', color: 'var(--text-primary)', fontWeight: 900, fontSize: '12px', cursor: 'pointer', whiteSpace: 'nowrap' }}>ALL MENU</button>
                    {categories.filter(cat => allItems.some(item => String(item.category_id) === String(cat.id))).map(cat => (
-                      <button key={cat.id} onClick={() => { setSelectedCategory(cat.id); setCurrentPage(1); }} style={{padding: '10px 20px', borderRadius: '12px', border: 'none', backgroundColor: parseInt(selectedCategory) === cat.id ? '#0ea5e9' : 'var(--bg-border)', color: 'var(--text-primary)', fontWeight: 900, fontSize: '12px', cursor: 'pointer', whiteSpace: 'nowrap' }}>{cat.name.toUpperCase()}</button>
+                      <button key={cat.id} onClick={() => { setSelectedCategory(cat.id); setCurrentPage(1); }} style={{padding: '10px 20px', borderRadius: '12px', border: 'none', backgroundColor: parseInt(selectedCategory) === cat.id ? '#0ea5e9' : 'var(--bg-border)', color: 'var(--text-primary)', fontWeight: 900, fontSize: '12px', cursor: 'pointer', whiteSpace: 'nowrap' }}>{isMenuMarathi ? (cat.marathi_name || cat.name) : cat.name.toUpperCase()}</button>
                    ))}
                 </div>
                 <div className="search-bar-container" style={{ position: 'relative', width: '300px' }}>
@@ -480,8 +492,8 @@ const RoomOrderModal = ({ room, onClose, onRefresh, initialMenu }) => {
                    }}>
                       <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
                         <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-                          <span style={{fontSize: '16px', fontWeight: 900, color: 'var(--text-primary)', textTransform: 'uppercase' }}>{item.name}</span>
-                          <span style={{ fontSize: '10px', color: 'var(--text-muted)', fontWeight: 800, backgroundColor: 'rgba(100, 116, 139, 0.1)', padding: '2px 8px', borderRadius: '6px' }}>{item.category_name?.toUpperCase()}</span>
+                          <span style={{fontSize: '16px', fontWeight: 900, color: 'var(--text-primary)', textTransform: 'uppercase' }}>{isMenuMarathi ? (item.marathi_name || item.name) : item.name}</span>
+                          <span style={{ fontSize: '10px', color: 'var(--text-muted)', fontWeight: 800, backgroundColor: 'rgba(100, 116, 139, 0.1)', padding: '2px 8px', borderRadius: '6px' }}>{(isMenuMarathi ? (item.category_marathi_name || item.category_name) : item.category_name)?.toUpperCase()}</span>
                         </div>
                         <p style={{ fontSize: '12px', color: 'var(--text-muted)', margin: 0 }}>{item.description || 'Standard culinary selection'}</p>
                       </div>
@@ -729,7 +741,7 @@ const RoomOrderModal = ({ room, onClose, onRefresh, initialMenu }) => {
                                          />
                                        )}
                                        <div style={{ flex: 1, minWidth: 0 }}>
-                                         <div style={{color: 'var(--text-primary)', fontWeight: 900 }}>{item.name}</div>
+                                         <div style={{color: 'var(--text-primary)', fontWeight: 900 }}>{getLocalizedItemName(item, resolvedMenuLang, allItems)}</div>
                                          {editingPriceId === item.id ? (
                                            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginTop: '4px' }}>
                                               <span style={{ color: '#10b981', fontSize: '13px' }}>₹</span>
@@ -844,7 +856,7 @@ const RoomOrderModal = ({ room, onClose, onRefresh, initialMenu }) => {
                              onClick={sendToKitchen} 
                              style={{ width: '100%', padding: '16px', borderRadius: '16px', backgroundColor: '#f59e0b', color: 'white', border: 'none', fontWeight: 1000, fontSize: '15px', cursor: 'pointer', opacity: orderItems.length === 0 ? 0.3 : 1 }}
                           >
-                             SEND TO KITCHEN
+                             PRINT KOT
                           </button>
                        ) : (
                           <button onClick={generateBill} style={{ width: '100%', padding: '16px', borderRadius: '16px', backgroundColor: '#0ea5e9', color: 'white', border: 'none', fontWeight: 1000, fontSize: '15px', cursor: 'pointer' }}>SETTLE ROOM BILL</button>

@@ -1,6 +1,7 @@
 const express = require('express');
 const db = require('../db/db');
 const auth = require('../middleware/auth');
+const deletePasswordGuard = require('../middleware/deletePasswordGuard');
 const router = express.Router();
 const { notifyUpdate } = require('../socket');
 const inventoryService = require('../services/inventoryService');
@@ -65,27 +66,141 @@ router.post('/section-menus', auth, async (req, res) => {
   }
 });
 
+async function ensureTableSection(hotelId, sectionName) {
+  const cleanName = String(sectionName || '').trim();
+  if (!hotelId || !cleanName || cleanName === 'Counter') return;
+  try {
+    const existing = await db.query(
+      'SELECT id FROM table_sections WHERE hotel_id = $1 AND section_name = $2',
+      [hotelId, cleanName]
+    );
+    if (existing.rows.length === 0) {
+      const maxRes = await db.query(
+        'SELECT COALESCE(MAX(COALESCE(sort_order, id)), 0) + 1 as next_order FROM table_sections WHERE hotel_id = $1',
+        [hotelId]
+      );
+      const nextOrder = parseInt(maxRes.rows[0]?.next_order || 1, 10);
+      await db.query(
+        'INSERT INTO table_sections (hotel_id, section_name, sort_order) VALUES ($1, $2, $3)',
+        [hotelId, cleanName, nextOrder]
+      );
+    }
+  } catch (e) {
+    console.warn('[TABLE SECTIONS] ensureTableSection note:', e.message);
+  }
+}
+
+// Reorder Table Sections (move section up/down or set explicit order)
+router.post('/sections/reorder', auth, async (req, res) => {
+  const { sectionName, direction, swapWithSection, orderedSections } = req.body || {};
+  const hotelId = req.user.hotel_id;
+
+  try {
+    // Ensure all non-Counter sections present on tables exist in table_sections
+    const missingRes = await db.query(
+      `SELECT COALESCE(NULLIF(floor, ''), 'Floor 1') as section_name
+       FROM tables
+       WHERE hotel_id = $1 AND COALESCE(NULLIF(floor, ''), 'Floor 1') != 'Counter'
+       GROUP BY COALESCE(NULLIF(floor, ''), 'Floor 1')
+       ORDER BY MIN(id) ASC`,
+      [hotelId]
+    );
+    for (const row of missingRes.rows) {
+      await ensureTableSection(hotelId, row.section_name);
+    }
+
+    const secRes = await db.query(
+      'SELECT id, section_name, COALESCE(sort_order, id) as sort_order FROM table_sections WHERE hotel_id = $1 ORDER BY COALESCE(sort_order, id) ASC, id ASC',
+      [hotelId]
+    );
+    let sections = [...secRes.rows];
+    if (sections.length < 2) {
+      return res.json({ success: true, sections: sections.map((s, idx) => ({ section_name: s.section_name, sort_order: idx + 1 })) });
+    }
+
+    if (Array.isArray(orderedSections) && orderedSections.length > 0) {
+      const orderIdxMap = new Map(orderedSections.map((name, idx) => [String(name), idx]));
+      sections.sort((a, b) => {
+        const idxA = orderIdxMap.has(a.section_name) ? orderIdxMap.get(a.section_name) : Number.MAX_SAFE_INTEGER;
+        const idxB = orderIdxMap.has(b.section_name) ? orderIdxMap.get(b.section_name) : Number.MAX_SAFE_INTEGER;
+        if (idxA !== idxB) return idxA - idxB;
+        return Number(a.sort_order) - Number(b.sort_order);
+      });
+    } else {
+      const idx = sections.findIndex(s => s.section_name === sectionName);
+      if (idx === -1) {
+        return res.status(404).json({ message: 'Section not found' });
+      }
+      let targetIdx = -1;
+      if (swapWithSection) {
+        targetIdx = sections.findIndex(s => s.section_name === swapWithSection);
+      } else if (direction === 'up' && idx > 0) {
+        targetIdx = idx - 1;
+      } else if (direction === 'down' && idx < sections.length - 1) {
+        targetIdx = idx + 1;
+      }
+
+      if (targetIdx !== -1 && targetIdx !== idx) {
+        const moved = sections[idx];
+        sections[idx] = sections[targetIdx];
+        sections[targetIdx] = moved;
+      }
+    }
+
+    for (let i = 0; i < sections.length; i++) {
+      await db.query(
+        'UPDATE table_sections SET sort_order = $1 WHERE id = $2 AND hotel_id = $3',
+        [i + 1, sections[i].id, hotelId]
+      );
+    }
+
+    notifyUpdate(hotelId, 'table-update');
+    res.json({
+      success: true,
+      sections: sections.map((s, idx) => ({ section_name: s.section_name, sort_order: idx + 1 }))
+    });
+  } catch (err) {
+    console.error('[REORDER SECTIONS ERROR]', err);
+    res.status(500).json({ message: 'Failed to reorder table sections' });
+  }
+});
+
 // Get all tables for a hotel
 router.get('/', auth, async (req, res) => {
   try {
     let tables;
     try {
       tables = await db.query(
-        `SELECT t.*, COALESCE(sm.menu_number, 1) as menu_number, o.id as active_order_id 
+        `SELECT t.*,
+                COALESCE(sm.menu_number, 1) as menu_number,
+                COALESCE(
+                  ts.sort_order,
+                  ts.id,
+                  (SELECT MIN(t2.id) FROM tables t2 WHERE t2.hotel_id = t.hotel_id AND COALESCE(NULLIF(t2.floor, ''), 'Floor 1') = COALESCE(NULLIF(t.floor, ''), 'Floor 1')),
+                  999999
+                ) as section_order,
+                o.id as active_order_id 
          FROM tables t 
          LEFT JOIN section_menus sm ON sm.hotel_id = t.hotel_id AND sm.section_name = t.floor
+         LEFT JOIN table_sections ts ON ts.hotel_id = t.hotel_id AND ts.section_name = t.floor
          LEFT JOIN orders o ON o.table_id = t.id AND o.status = 'active'
          WHERE t.hotel_id = $1 
-         ORDER BY t.floor ASC, LENGTH(t.table_number) ASC, t.table_number ASC`,
+         ORDER BY section_order ASC, LENGTH(t.table_number) ASC, t.table_number ASC`,
         [req.user.hotel_id]
       );
     } catch (joinErr) {
       tables = await db.query(
-        `SELECT t.*, 1 as menu_number, o.id as active_order_id 
+        `SELECT t.*,
+                1 as menu_number,
+                COALESCE(
+                  (SELECT MIN(t2.id) FROM tables t2 WHERE t2.hotel_id = t.hotel_id AND COALESCE(NULLIF(t2.floor, ''), 'Floor 1') = COALESCE(NULLIF(t.floor, ''), 'Floor 1')),
+                  999999
+                ) as section_order,
+                o.id as active_order_id 
          FROM tables t 
          LEFT JOIN orders o ON o.table_id = t.id AND o.status = 'active'
          WHERE t.hotel_id = $1 
-         ORDER BY t.floor ASC, LENGTH(t.table_number) ASC, t.table_number ASC`,
+         ORDER BY section_order ASC, LENGTH(t.table_number) ASC, t.table_number ASC`,
         [req.user.hotel_id]
       );
     }
@@ -104,7 +219,9 @@ router.post('/batch', auth, async (req, res) => {
   if (!tableNumbers || tableNumbers.length === 0) return res.status(400).json({ message: 'No tables provided' });
   
   try {
-    const floorValue = floor || 'Floor 1';
+    const floorValue = String(floor || 'Floor 1').trim() || 'Floor 1';
+    await ensureTableSection(req.user.hotel_id, floorValue);
+
     // Resolve menu assigned to this section (defaults to 1)
     let menuNum = 1;
     try {
@@ -153,11 +270,14 @@ router.put('/:id', auth, async (req, res) => {
   const { id } = req.params;
   const { table_number, capacity, floor } = req.body;
   try {
+    const floorValue = String(floor || 'Floor 1').trim() || 'Floor 1';
+    await ensureTableSection(req.user.hotel_id, floorValue);
+
     let menuNum = 1;
     try {
       const smRes = await db.query(
         'SELECT menu_number FROM section_menus WHERE hotel_id = $1 AND section_name = $2',
-        [req.user.hotel_id, floor]
+        [req.user.hotel_id, floorValue]
       );
       menuNum = smRes.rows[0]?.menu_number || 1;
     } catch (e) {
@@ -168,13 +288,13 @@ router.put('/:id', auth, async (req, res) => {
     try {
       result = await db.query(
         'UPDATE tables SET table_number = $1, capacity = $2, floor = $3, menu_number = $4 WHERE id = $5 AND hotel_id = $6 RETURNING *',
-        [table_number, capacity, floor, menuNum, id, req.user.hotel_id]
+        [table_number, capacity, floorValue, menuNum, id, req.user.hotel_id]
       );
     } catch (updateErr) {
       if (updateErr.message && updateErr.message.includes('menu_number')) {
         result = await db.query(
           'UPDATE tables SET table_number = $1, capacity = $2, floor = $3 WHERE id = $4 AND hotel_id = $5 RETURNING *',
-          [table_number, capacity, floor, id, req.user.hotel_id]
+          [table_number, capacity, floorValue, id, req.user.hotel_id]
         );
       } else {
         throw updateErr;
@@ -237,18 +357,17 @@ router.post('/:tableId/order/kot', auth, async (req, res) => {
         WHERE o.table_id = $1 AND o.status = 'active' AND oi.quantity > 0
         ORDER BY COALESCE(oi.sequence, 0) ASC, oi.created_at ASC
       `, [tableId]),
-      db.query('SELECT app_language, print_lang_kot FROM users WHERE id = $1', [req.user.id])
+      db.query('SELECT app_language, menu_language, print_lang_kot FROM users WHERE id = $1', [req.user.id])
     ]);
 
     if (orderRes.rows.length === 0) {
       return res.status(404).json({ message: 'No active order to print' });
     }
 
-    let printLangKot = (userRes && userRes.rows.length > 0) ? userRes.rows[0].print_lang_kot : 'en';
-    const appLang = (userRes && userRes.rows.length > 0) ? userRes.rows[0].app_language : 'en';
-    
-    if (appLang === 'en') printLangKot = 'en';
-    if (appLang === 'mr') printLangKot = 'mr';
+    const uRow = (userRes && userRes.rows.length > 0) ? userRes.rows[0] : {};
+    const appLang = uRow.app_language || 'en';
+    const resolvedMenuLang = uRow.menu_language || (appLang === 'mr' ? 'mr' : 'en');
+    const printLangKot = uRow.menu_language ? resolvedMenuLang : (appLang === 'hinglish' ? (uRow.print_lang_kot || 'en') : resolvedMenuLang);
 
     // Filter items to calculate incremental items to print
     const printItems = orderRes.rows
@@ -274,14 +393,23 @@ router.post('/:tableId/order/kot', auth, async (req, res) => {
       }
     }
 
+    const { generateNextKotNumber } = require('../services/kotNumberService');
+    const orderId = orderRes.rows[0].order_id;
+    const kotNumber = await generateNextKotNumber({
+      hotelId: req.user.hotel_id,
+      orderId,
+      tableName: tableNumber,
+      waiterName: finalWaiter
+    });
+
     await db.query(
-      "UPDATE orders SET waiter_name = $1, guest_note = $2, is_prepared = false, kot_sent_at = CURRENT_TIMESTAMP WHERE id = $3", 
-      [finalWaiter, notes || '', orderRes.rows[0].order_id]
+      "UPDATE orders SET waiter_name = $1, guest_note = $2, is_prepared = false, kot_sent_at = CURRENT_TIMESTAMP, kot_number = $3 WHERE id = $4", 
+      [finalWaiter, notes || '', kotNumber, orderId]
     );
 
     await db.query(
       "UPDATE order_items SET printed_quantity = quantity WHERE order_id = $1",
-      [orderRes.rows[0].order_id]
+      [orderId]
     );
 
     const printService = require('../services/printService');
@@ -292,9 +420,10 @@ router.post('/:tableId/order/kot', auth, async (req, res) => {
       waiter: finalWaiter,
       items: printItems,
       notes: notes || '',
-      lang: printLangKot
+      lang: printLangKot,
+      kotNumber
     });
-    return res.json({ success: true, message: 'KOT printed successfully' });
+    return res.json({ success: true, kotNumber, message: 'KOT printed successfully' });
   } catch (err) {
     console.error(err);
     res.status(500).json({ message: 'Error printing KOT' });
@@ -652,7 +781,7 @@ router.post('/:tableId/clear-order', auth, async (req, res) => {
       db.query('SELECT table_number, floor FROM tables WHERE id = $1', [tableId]),
       db.query(`
         SELECT oi.quantity, oi.printed_quantity, COALESCE(NULLIF(oi.max_quantity, 0), oi.quantity, 1) as item_qty,
-               COALESCE(oi.custom_name, mi.name, 'Other') as name, COALESCE(oi.custom_price, mi.price, 0) as price
+               COALESCE(oi.custom_name, mi.name, 'Other') as name, mi.marathi_name, COALESCE(oi.custom_price, mi.price, 0) as price
         FROM order_items oi
         LEFT JOIN menu_items mi ON oi.menu_item_id = mi.id
         WHERE oi.order_id = $1 AND (oi.quantity > 0 OR oi.max_quantity > 0)
@@ -668,6 +797,7 @@ router.post('/:tableId/clear-order', auth, async (req, res) => {
 
       const items = itemsRes.rows.map(i => ({
         name: i.name,
+        marathi_name: i.marathi_name || null,
         price: parseFloat(i.price || 0),
         quantity: parseInt(i.item_qty || i.quantity || 1)
       }));
@@ -918,10 +1048,20 @@ router.post('/:tableId/bill/send', auth, async (req, res) => {
 });
 
 // Delete table
-router.delete('/:id', auth, async (req, res) => {
+router.delete('/:id', auth, deletePasswordGuard, async (req, res) => {
   const { id } = req.params;
   try {
+    const tblRes = await db.query('SELECT floor FROM tables WHERE id = $1 AND hotel_id = $2', [id, req.user.hotel_id]);
+    const floorName = tblRes.rows[0]?.floor;
+
     await db.query('DELETE FROM tables WHERE id = $1 AND hotel_id = $2', [id, req.user.hotel_id]);
+
+    if (floorName && floorName !== 'Counter') {
+      const remRes = await db.query('SELECT COUNT(*) as cnt FROM tables WHERE hotel_id = $1 AND floor = $2', [req.user.hotel_id, floorName]);
+      if (parseInt(remRes.rows[0]?.cnt || 0, 10) === 0) {
+        await db.query('DELETE FROM table_sections WHERE hotel_id = $1 AND section_name = $2', [req.user.hotel_id, floorName]);
+      }
+    }
     res.json({ message: 'Table deleted' });
   } catch (err) {
     res.status(500).json({ message: 'Delete failed' });

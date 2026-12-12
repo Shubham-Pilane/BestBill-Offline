@@ -89,7 +89,7 @@ class PrintService {
   /**
    * Generates and spools a KOT (Kitchen Order Ticket) payload.
    */
-  sendKOT({ hotelId, table, floor, waiter, items, notes }) {
+  sendKOT({ hotelId, table, floor, waiter, items, notes, kotNumber, lang, isReprint }) {
     const payload = {
       type: 'KOT',
       printer: 'kitchen',
@@ -97,6 +97,9 @@ class PrintService {
       table: String(table),
       floor: String(floor || ''),
       waiter: waiter || 'Staff',
+      kotNumber: kotNumber ? Number(kotNumber) : undefined,
+      lang,
+      isReprint: !!isReprint,
       items: items.map(item => ({
         name: item.name,
         qty: Number(item.quantity || item.qty || 1),

@@ -5,11 +5,14 @@ import { toast } from 'react-hot-toast';
 import { Plus, Utensils, Tag, IndianRupee, Layers, ListChecks, Trash2, Edit2, X, Check, Save, Search, UploadCloud, ChevronDown, ChevronUp, RefreshCcw, Pin } from 'lucide-react';
 import { useLanguage } from '../context/LanguageContext';
 import { useAuth } from '../context/AuthContext';
+import { getMenuLanguage } from '../utils/languageHelpers';
 
 const MenuManagement = () => {
-  const { language, t } = useLanguage();
+  const { language, menuLanguage, t } = useLanguage();
   const { user } = useAuth();
-  const [menuLang, setMenuLang] = useState(language || 'en');
+  const resolvedMenuLang = getMenuLanguage(user, menuLanguage);
+  const isMenuMarathi = resolvedMenuLang === 'mr';
+  const [menuLang, setMenuLang] = useState(resolvedMenuLang || language || 'en');
   const [categories, setCategories] = useState([]);
   const [items, setItems] = useState([]);
   const [newCatName, setNewCatName] = useState('');
@@ -145,6 +148,7 @@ const MenuManagement = () => {
           }
           setConfirmModal(prev => ({ ...prev, isOpen: false }));
         } catch (err) {
+          if (err?.isDeleteCancelled) return;
           toast.error(err.response?.data?.message || 'Failed to delete menu');
         }
       }
@@ -273,6 +277,7 @@ const MenuManagement = () => {
           toast.success(res.data?.message || 'Category deleted');
           setConfirmModal({ ...confirmModal, isOpen: false });
         } catch (err) {
+          if (err?.isDeleteCancelled) return;
           toast.error(err.response?.data?.message || 'Delete failed');
         }
       }
@@ -318,6 +323,7 @@ const MenuManagement = () => {
           toast.success(res.data?.message || 'Item deleted');
           setConfirmModal({ ...confirmModal, isOpen: false });
         } catch (err) {
+          if (err?.isDeleteCancelled) return;
           toast.error(err.response?.data?.message || 'Delete failed');
         }
       }
@@ -373,6 +379,10 @@ const MenuManagement = () => {
           toast.success(`${targetMenuTitle} items successfully deleted`, { id: loadingToast });
           setConfirmModal(prev => ({ ...prev, isOpen: false }));
         } catch (err) {
+          if (err?.isDeleteCancelled) {
+            toast.dismiss(loadingToast);
+            return;
+          }
           toast.error(err.response?.data?.message || 'Delete failed', { id: loadingToast });
         }
       }
@@ -685,7 +695,7 @@ const MenuManagement = () => {
                           </div>
                         ) : (
                           <span style={{ textTransform: 'uppercase', fontWeight: 800, fontSize: '14px', color: 'var(--text-primary)' }}>
-                            {language === 'mr' ? (cat.marathi_name || cat.name) : cat.name}
+                            {isMenuMarathi ? (cat.marathi_name || cat.name) : cat.name}
                           </span>
                         )}
                       </div>
@@ -782,7 +792,7 @@ const MenuManagement = () => {
                 <option value="">{t('select_category', '-- Select Category --')}</option>
                 {(categories || []).map(cat => (
                   <option key={cat.id} value={cat.id}>
-                    {language === 'mr' ? (cat.marathi_name || cat.name) : cat.name.toUpperCase()}
+                    {isMenuMarathi ? (cat.marathi_name || cat.name) : cat.name.toUpperCase()}
                   </option>
                 ))}
               </select>
@@ -838,7 +848,7 @@ const MenuManagement = () => {
                 <div style={{ display: 'flex', alignItems: 'center', gap: '24px', flex: 1, minWidth: '250px', flexWrap: 'wrap' }}>
                    <div style={{ display: 'flex', flexDirection: 'column', minWidth: '120px' }}>
                       <span style={{ fontSize: '9px', color: '#10b981', fontWeight: 950, textTransform: 'uppercase', letterSpacing: '0.1em', backgroundColor: 'rgba(16, 185, 129, 0.08)', padding: '2px 8px', borderRadius: '6px', width: 'fit-content', marginBottom: '4px' }}>
-                        {language === 'mr' ? (item.category_marathi_name || item.category_name) : item.category_name}
+                        {isMenuMarathi ? (item.category_marathi_name || item.category_name) : item.category_name}
                       </span>
                       {editingItemId === item.id ? (
                         <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
@@ -855,9 +865,14 @@ const MenuManagement = () => {
                             <span style={{ fontSize: '12px', fontWeight: 900, color: '#0284c7', backgroundColor: 'rgba(14, 165, 233, 0.12)', border: '1px solid rgba(14, 165, 233, 0.25)', padding: '1px 7px', borderRadius: '6px', letterSpacing: '0.02em' }}>
                               #{item.item_number || '-'}
                             </span>
-                            <h4 style={{fontSize: '16px', fontWeight: 800, color: 'var(--text-primary)', margin: 0, textTransform: 'uppercase' }}>{item.name}</h4>
+                            <h4 style={{fontSize: '16px', fontWeight: 800, color: 'var(--text-primary)', margin: 0, textTransform: 'uppercase' }}>
+                              {isMenuMarathi ? (item.marathi_name || item.name) : item.name}
+                            </h4>
                           </div>
-                          {item.marathi_name && <span style={{fontSize: '15px', fontWeight: 800, color: 'var(--text-muted)', marginTop: '2px', marginLeft: '4px' }}>{item.marathi_name}</span>}
+                          {isMenuMarathi
+                            ? (item.marathi_name && <span style={{fontSize: '13px', fontWeight: 700, color: 'var(--text-muted)', marginTop: '2px', marginLeft: '4px', textTransform: 'uppercase'}}>{item.name}</span>)
+                            : (item.marathi_name && <span style={{fontSize: '15px', fontWeight: 800, color: 'var(--text-muted)', marginTop: '2px', marginLeft: '4px' }}>{item.marathi_name}</span>)
+                          }
                         </div>
                       )}
                    </div>

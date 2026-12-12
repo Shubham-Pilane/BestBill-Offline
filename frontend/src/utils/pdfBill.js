@@ -62,6 +62,8 @@ export const formatTableStringForBill = (rawTableStr, isMarathi = false) => {
  */
 export const createBillPDFDocDefinition = (billData, hotelInfo = {}) => {
   const isMarathi = (typeof window !== 'undefined' && localStorage.getItem('app_language') === 'mr') || billData?.language === 'mr';
+  const menuLang = billData?.menu_language || billData?.language || (typeof window !== 'undefined' ? (localStorage.getItem('menu_language') || localStorage.getItem('app_language') || 'en') : 'en');
+  const isMenuMarathi = menuLang === 'mr';
   const hotelName = (hotelInfo.hotel_name || hotelInfo.name || 'BESTBILL').toUpperCase();
   const address = hotelInfo.hotel_location || hotelInfo.location || hotelInfo.address || '';
   const phone = hotelInfo.hotel_phone || hotelInfo.phone || '';
@@ -109,9 +111,10 @@ export const createBillPDFDocDefinition = (billData, hotelInfo = {}) => {
     const price = parseFloat(item.price || 0);
     const amount = qty * price;
     const noteSuffix = item.notes && String(item.notes).trim() ? ` (${String(item.notes).trim()})` : '';
+    const displayName = isMenuMarathi ? (item.marathi_name || item.name || 'Item') : (item.name || 'Item');
     tableBody.push([
       { text: index++, alignment: 'center' },
-      { text: (item.name || 'Item') + noteSuffix },
+      { text: displayName + noteSuffix },
       { text: qty.toString(), alignment: 'center' },
       { text: formatAmount(price), alignment: 'right' },
       { text: formatAmount(amount), alignment: 'right' }

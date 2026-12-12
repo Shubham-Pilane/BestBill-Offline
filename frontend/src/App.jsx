@@ -18,6 +18,7 @@ import InventoryManagement from './pages/InventoryManagement';
 import ExpenseManagement from './pages/ExpenseManagement';
 import CancelOrders from './pages/CancelOrders';
 import Layout from './components/Layout';
+import DeletePasswordModal from './components/DeletePasswordModal';
 import './index.css';
 
 const ProtectedRoute = ({ children }) => {
@@ -189,6 +190,7 @@ function App() {
                 }
               }}
             />
+            <DeletePasswordModal />
           </Router>
         </AuthProvider>
       </ThemeProvider>

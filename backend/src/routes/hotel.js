@@ -7,6 +7,7 @@
 const express = require('express');
 const db = require('../db/db');
 const auth = require('../middleware/auth');
+const deletePasswordGuard = require('../middleware/deletePasswordGuard');
 const bcrypt = require('bcryptjs');
 const router = express.Router();
 
@@ -107,7 +108,7 @@ router.post('/waiters', auth, async (req, res) => {
 });
 
 // Remove a waiter
-router.delete('/waiters/:id', auth, async (req, res) => {
+router.delete('/waiters/:id', auth, deletePasswordGuard, async (req, res) => {
   if (req.user.role !== 'owner') return res.status(403).json({ message: 'Unauthorized' });
   try {
     await db.query('DELETE FROM users WHERE id = $1 AND hotel_id = $2 AND role = $3', [req.params.id, req.user.hotel_id, 'waiter']);
@@ -355,8 +356,7 @@ router.post('/toggle-lodging', auth, (req, res) => {
 // Get KOT Module Activation Status
 router.get('/kot-status', auth, (req, res) => {
   try {
-    const config = configManager.getConfig();
-    res.json({ kotEnabled: !!config.kotEnabled });
+    res.json({ kotEnabled: true });
   } catch (err) {
     res.status(500).json({ message: 'Error checking KOT status' });
   }
@@ -690,7 +690,7 @@ router.post('/test-print', auth, async (req, res) => {
 });
 
 // --- CLEAR TEST DATA ---
-router.delete('/clear-test-data', auth, async (req, res) => {
+router.delete('/clear-test-data', auth, deletePasswordGuard, async (req, res) => {
   if (req.user.role !== 'owner') return res.status(403).json({ message: 'Unauthorized' });
   
   const { targetDate } = req.body;
@@ -722,8 +722,9 @@ router.delete('/clear-test-data', auth, async (req, res) => {
       await db.query(`DELETE FROM orders WHERE id IN (${idsList})`);
     }
 
-    // Clear Cancelled Orders
+    // Clear Cancelled Orders & KOT Logs
     await db.query(`DELETE FROM cancelled_orders WHERE date(created_at) = $1 AND hotel_id = $2`, [targetDate, req.user.hotel_id]);
+    await db.query(`DELETE FROM kot_logs WHERE kot_date = $1 AND hotel_id = $2`, [targetDate, req.user.hotel_id]);
 
     // Clear Expenses (expense_date is an ISO UTC string, so it needs 'localtime' to match local days)
     await db.query(`DELETE FROM expenses WHERE date(expense_date, 'localtime') = $1 AND hotel_id = $2`, [targetDate, req.user.hotel_id]);
@@ -743,6 +744,147 @@ router.delete('/clear-test-data', auth, async (req, res) => {
     await db.query('ROLLBACK');
     console.error('Error clearing test data:', err);
     res.status(500).json({ message: 'Error clearing test data' });
+  }
+});
+
+// ==========================================
+// INTERNAL PASSWORDS (BILLING HISTORY & DELETE)
+// ==========================================
+const INTERNAL_PASSWORD_MASTER = '9095';
+
+// Check whether internal passwords are configured (never exposes plaintext passwords)
+router.get('/internal-passwords/status', auth, (req, res) => {
+  try {
+    const config = configManager.getConfig();
+    res.json({
+      hasBillingHistoryPassword: Boolean(config.billingHistoryPassword && String(config.billingHistoryPassword).trim()),
+      hasDeletePassword: Boolean(config.deletePassword && String(config.deletePassword).trim())
+    });
+  } catch (err) {
+    res.status(500).json({ message: 'Error checking internal password status' });
+  }
+});
+
+// Verify initial master passcode (9095) to open Internal Password settings
+router.post('/internal-passwords/verify-master', auth, (req, res) => {
+  if (req.user.role !== 'owner') return res.status(403).json({ message: 'Unauthorized' });
+  const { passcode } = req.body || {};
+  if (String(passcode || '') !== INTERNAL_PASSWORD_MASTER) {
+    return res.status(400).json({ message: 'Incorrect password. Access denied.' });
+  }
+  const config = configManager.getConfig();
+  res.json({
+    success: true,
+    hasBillingHistoryPassword: Boolean(config.billingHistoryPassword && String(config.billingHistoryPassword).trim()),
+    hasDeletePassword: Boolean(config.deletePassword && String(config.deletePassword).trim())
+  });
+});
+
+// Save or reset Billing History / Delete internal password
+router.post('/internal-passwords/save', auth, (req, res) => {
+  if (req.user.role !== 'owner') return res.status(403).json({ message: 'Unauthorized' });
+  const { masterPasscode, target, currentPassword, newPassword, isReset } = req.body || {};
+
+  if (String(masterPasscode || '') !== INTERNAL_PASSWORD_MASTER) {
+    return res.status(400).json({ message: 'Incorrect master password. Unauthorized.' });
+  }
+  if (target !== 'billingHistory' && target !== 'delete') {
+    return res.status(400).json({ message: 'Invalid password target' });
+  }
+
+  const trimmedNew = String(newPassword || '').trim();
+  if (!trimmedNew) {
+    return res.status(400).json({ message: 'Password cannot be empty' });
+  }
+
+  try {
+    const config = configManager.getConfig();
+    const key = target === 'billingHistory' ? 'billingHistoryPassword' : 'deletePassword';
+    const existing = config[key] ? String(config[key]) : '';
+
+    if (existing && !isReset && String(currentPassword || '') !== existing) {
+      return res.status(400).json({ message: 'Current password does not match' });
+    }
+
+    config[key] = trimmedNew;
+    configManager.saveConfig(config);
+
+    res.json({
+      success: true,
+      message: target === 'billingHistory'
+        ? 'Billing History password saved successfully'
+        : 'Delete password saved successfully',
+      hasBillingHistoryPassword: Boolean(config.billingHistoryPassword && String(config.billingHistoryPassword).trim()),
+      hasDeletePassword: Boolean(config.deletePassword && String(config.deletePassword).trim())
+    });
+  } catch (err) {
+    res.status(500).json({ message: 'Failed to save internal password' });
+  }
+});
+
+// Remove Billing History or Delete password after current-password verification
+router.post('/internal-passwords/remove', auth, (req, res) => {
+  if (req.user.role !== 'owner') return res.status(403).json({ message: 'Unauthorized' });
+  const { masterPasscode, target, currentPassword } = req.body || {};
+
+  if (String(masterPasscode || '') !== INTERNAL_PASSWORD_MASTER) {
+    return res.status(400).json({ message: 'Incorrect master password. Unauthorized.' });
+  }
+  if (target !== 'billingHistory' && target !== 'delete') {
+    return res.status(400).json({ message: 'Invalid password target' });
+  }
+
+  try {
+    const config = configManager.getConfig();
+    const key = target === 'billingHistory' ? 'billingHistoryPassword' : 'deletePassword';
+    const existing = config[key] ? String(config[key]).trim() : '';
+
+    if (!existing) {
+      return res.status(400).json({ message: 'Password is not configured' });
+    }
+    if (String(currentPassword || '') !== existing) {
+      return res.status(400).json({ message: 'Current password does not match' });
+    }
+
+    config[key] = '';
+    configManager.saveConfig(config);
+
+    res.json({
+      success: true,
+      message: target === 'billingHistory'
+        ? 'Billing History password removed successfully'
+        : 'Delete password removed successfully',
+      hasBillingHistoryPassword: Boolean(config.billingHistoryPassword && String(config.billingHistoryPassword).trim()),
+      hasDeletePassword: Boolean(config.deletePassword && String(config.deletePassword).trim())
+    });
+  } catch (err) {
+    res.status(500).json({ message: 'Failed to remove internal password' });
+  }
+});
+
+// Verify Billing History or Delete password at usage time
+router.post('/internal-passwords/verify', auth, (req, res) => {
+  const { target, password } = req.body || {};
+  if (target !== 'billingHistory' && target !== 'delete') {
+    return res.status(400).json({ message: 'Invalid verification target' });
+  }
+
+  try {
+    const config = configManager.getConfig();
+    const configured = target === 'billingHistory' ? config.billingHistoryPassword : config.deletePassword;
+    const configuredStr = configured ? String(configured).trim() : '';
+
+    if (!configuredStr) {
+      return res.json({ valid: true, configured: false });
+    }
+
+    if (String(password || '') !== configuredStr) {
+      return res.status(400).json({ valid: false, message: 'Wrong Password' });
+    }
+
+    res.json({ valid: true, configured: true });
+  } catch (err) {
+    res.status(500).json({ message: 'Failed to verify password' });
   }
 });
 

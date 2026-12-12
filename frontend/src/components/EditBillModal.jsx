@@ -4,10 +4,11 @@ import { toast } from 'react-hot-toast';
 import { X, Plus, Minus, Trash2, Printer, Save, Search, Receipt, Edit2, PlusCircle } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useLanguage } from '../context/LanguageContext';
+import { getMenuLanguage } from '../utils/languageHelpers';
 
 const EditBillModal = ({ bill, onClose, onBillUpdated }) => {
   const { user } = useAuth();
-  const { t, language } = useLanguage();
+  const { t, language, menuLanguage } = useLanguage();
   const [isMobile, setIsMobile] = useState(typeof window !== 'undefined' && window.innerWidth <= 768);
   const [mobileTab, setMobileTab] = useState('items'); // 'items' | 'menu'
 
@@ -44,7 +45,7 @@ const EditBillModal = ({ bill, onClose, onBillUpdated }) => {
   const [printing, setPrinting] = useState(false);
 
   const appLang = user?.app_language || language || 'en';
-  const isMarathi = appLang === 'mr';
+  const isMarathi = getMenuLanguage(user, menuLanguage) === 'mr';
 
   useEffect(() => {
     const handleResize = () => setIsMobile(window.innerWidth <= 768);
@@ -1387,13 +1388,12 @@ const EditBillModal = ({ bill, onClose, onBillUpdated }) => {
                         ? 'rgba(244, 63, 94, 0.08)'
                         : 'rgba(56, 189, 248, 0.08)',
                     borderRadius: '14px',
-                    border: `1.5px solid ${
-                      partialAdjusted.diff > 0
+                    border: `1.5px solid ${partialAdjusted.diff > 0
                         ? 'rgba(16, 185, 129, 0.35)'
                         : partialAdjusted.diff < 0
                           ? 'rgba(244, 63, 94, 0.35)'
                           : 'rgba(56, 189, 248, 0.3)'
-                    }`,
+                      }`,
                     display: 'flex',
                     flexDirection: 'column',
                     gap: '10px'
