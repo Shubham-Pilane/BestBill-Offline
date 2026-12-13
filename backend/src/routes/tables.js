@@ -250,12 +250,18 @@ router.post('/:tableId/order/kot', auth, async (req, res) => {
     if (appLang === 'en') printLangKot = 'en';
     if (appLang === 'mr') printLangKot = 'mr';
 
-    // Print all active items currently in the order (without new-item-only validation)
-    const printItems = orderRes.rows.map(item => ({
-      name: printLangKot === 'mr' ? (item.marathi_name || item.name) : item.name,
-      quantity: item.quantity,
-      notes: item.notes || ''
-    }));
+    // Filter items to calculate incremental items to print
+    const printItems = orderRes.rows
+      .filter(item => item.quantity > (item.printed_quantity || 0))
+      .map(item => ({
+        name: printLangKot === 'mr' ? (item.marathi_name || item.name) : item.name,
+        quantity: item.quantity - (item.printed_quantity || 0),
+        notes: item.notes || ''
+      }));
+
+    if (printItems.length === 0) {
+      return res.json({ success: false, message: 'No new item added to cart' });
+    }
 
     let tableNumber = tableRes.rows[0]?.table_number || tableId;
     let finalWaiter = waiter || req.user.name;

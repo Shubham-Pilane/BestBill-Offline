@@ -239,7 +239,7 @@ router.post('/:roomId/order/kot', auth, async (req, res) => {
         FROM orders o
         JOIN order_items oi ON oi.order_id = o.id
         JOIN menu_items mi ON oi.menu_item_id = mi.id
-        WHERE o.room_id = $1 AND o.status = 'active' AND oi.quantity > 0
+        WHERE o.room_id = $1 AND o.status = 'active'
       `, [roomId])
     ]);
 
@@ -252,12 +252,18 @@ router.post('/:roomId/order/kot', auth, async (req, res) => {
       return res.status(404).json({ message: 'No active order to print' });
     }
 
-    // Print all active items currently in the order (without new-item-only validation)
-    const printItems = orderRes.rows.map(item => ({
-      name: item.name,
-      quantity: item.quantity,
-      notes: item.notes || ''
-    }));
+    // Filter items to calculate incremental items to print
+    const printItems = orderRes.rows
+      .filter(item => item.quantity > (item.printed_quantity || 0))
+      .map(item => ({
+        name: item.name,
+        quantity: item.quantity - (item.printed_quantity || 0),
+        notes: item.notes || ''
+      }));
+
+    if (printItems.length === 0) {
+      return res.status(400).json({ message: 'No new items to send to kitchen' });
+    }
 
     // Update waiter name, notes, KOT timestamp and reset preparation status for kitchen queue
     await db.query(
