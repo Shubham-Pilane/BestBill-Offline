@@ -32,6 +32,15 @@ const CancelOrders = () => {
     const [showDetailModal, setShowDetailModal] = useState(false);
     const [selectedOrder, setSelectedOrder] = useState(null);
     const [printingId, setPrintingId] = useState(null);
+    const [printingKotId, setPrintingKotId] = useState(null);
+
+    const isFullOrderCancellation = (order) => {
+        if (!order) return false;
+        if (order.cancellation_type === 'item_removal') return false;
+        if (order.cancellation_type === 'full_order') return true;
+        const reasonLower = String(order.cancellation_reason || '').trim().toLowerCase();
+        return !['item removed from order', 'item removed', 'item quantity reduced'].includes(reasonLower);
+    };
 
     const fetchCancelledOrders = async () => {
         setLoading(true);
@@ -84,6 +93,25 @@ const CancelOrders = () => {
             toast.error('Failed to print Cancel Order slip', { id: t });
         } finally {
             setPrintingId(null);
+        }
+    };
+
+    const handlePrintCancelOrderKot = async (orderId) => {
+        setPrintingKotId(orderId);
+        const t = toast.loading('Sending Cancel Order KOT to kitchen printer...');
+        try {
+            const targetOrder = cancelledOrders.find(o => o.id === orderId) || selectedOrder;
+            const translatedItems = (targetOrder?.parsedItems || []).map(item => ({
+                ...item,
+                name: user?.app_language === 'mr' ? (allItems.find(a => a.name === item.name)?.marathi_name || item.name) : item.name
+            }));
+
+            await api.post(`/cancel-orders/${orderId}/print-kot`, { translatedItems });
+            toast.success('Cancelled Order KOT sent to kitchen printer!', { id: t, icon: '🍳' });
+        } catch (err) {
+            toast.error(err.response?.data?.message || 'Failed to print KOT', { id: t });
+        } finally {
+            setPrintingKotId(null);
         }
     };
 
@@ -410,17 +438,28 @@ const CancelOrders = () => {
                             </div>
                         </div>
 
-                        <div style={{ display: 'flex', justifyContent: 'space-between', gap: '12px', marginTop: '20px', paddingTop: '16px', borderTop: '1px solid var(--bg-border)' }}>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: '12px', marginTop: '20px', paddingTop: '16px', borderTop: '1px solid var(--bg-border)' }}>
                             <button 
                                 onClick={() => handlePrintCancelOrder(selectedOrder.id)}
-                                style={{ padding: '14px 20px', borderRadius: '14px', border: 'none', backgroundColor: '#3b82f6', color: 'white', fontWeight: 900, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '8px' }}
+                                disabled={printingId === selectedOrder.id}
+                                style={{ padding: '14px 20px', borderRadius: '14px', border: 'none', backgroundColor: '#3b82f6', color: 'white', fontWeight: 900, cursor: printingId === selectedOrder.id ? 'wait' : 'pointer', display: 'flex', alignItems: 'center', gap: '8px' }}
                             >
                                 <Printer size={18} /> Print Cancel Order
                             </button>
 
+                            {isFullOrderCancellation(selectedOrder) && (
+                                <button 
+                                    onClick={() => handlePrintCancelOrderKot(selectedOrder.id)}
+                                    disabled={printingKotId === selectedOrder.id}
+                                    style={{ padding: '14px 20px', borderRadius: '14px', border: 'none', backgroundColor: '#f59e0b', color: 'white', fontWeight: 900, cursor: printingKotId === selectedOrder.id ? 'wait' : 'pointer', display: 'flex', alignItems: 'center', gap: '8px' }}
+                                >
+                                    <Printer size={18} /> {printingKotId === selectedOrder.id ? 'Printing...' : 'Print KOT'}
+                                </button>
+                            )}
+
                             <button 
                                 onClick={() => setShowDetailModal(false)}
-                                style={{ flex: 1, padding: '14px', borderRadius: '14px', border: '1px solid var(--bg-border)', backgroundColor: 'var(--bg-base)', color: 'var(--text-primary)', fontWeight: 900, cursor: 'pointer', textAlign: 'center', fontSize: '14px' }}
+                                style={{ flex: 1, minWidth: '100px', padding: '14px', borderRadius: '14px', border: '1px solid var(--bg-border)', backgroundColor: 'var(--bg-base)', color: 'var(--text-primary)', fontWeight: 900, cursor: 'pointer', textAlign: 'center', fontSize: '14px' }}
                             >
                                 Close
                             </button>

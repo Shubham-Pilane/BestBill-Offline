@@ -253,6 +253,7 @@ const syncSchema = async () => {
                 cancellation_reason TEXT,
                 kot_status VARCHAR(50) DEFAULT 'Not Printed',
                 billing_status VARCHAR(50) DEFAULT 'Not Settled',
+                cancellation_type VARCHAR(50) DEFAULT 'full_order',
                 created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
             )`,
             `CREATE TABLE IF NOT EXISTS cancelled_order_items (
@@ -350,6 +351,7 @@ const syncSchema = async () => {
             "ALTER TABLE tables ADD COLUMN IF NOT EXISTS floor VARCHAR(50) DEFAULT 'Floor 1'",
             "ALTER TABLE orders ADD COLUMN IF NOT EXISTS room_id INTEGER REFERENCES rooms(id) ON DELETE CASCADE",
             "ALTER TABLE orders ADD COLUMN IF NOT EXISTS owner_message TEXT",
+            "ALTER TABLE cancelled_orders ADD COLUMN IF NOT EXISTS cancellation_type VARCHAR(50) DEFAULT 'full_order'",
             "ALTER TABLE cancelled_order_items ADD COLUMN IF NOT EXISTS kot_printed_quantity INTEGER DEFAULT 0",
             "UPDATE cancelled_order_items SET kot_printed_quantity = cancelled_quantity WHERE kot_printed_count > 0 AND (kot_printed_quantity IS NULL OR kot_printed_quantity = 0)",
             "ALTER TABLE orders ADD COLUMN IF NOT EXISTS guest_note TEXT",
@@ -678,7 +680,8 @@ const syncSchema = async () => {
                         ['total_amount', 'NUMERIC DEFAULT 0'],
                         ['cancellation_reason', 'TEXT'],
                         ['kot_status', "TEXT DEFAULT 'Not Printed'"],
-                        ['billing_status', "TEXT DEFAULT 'Not Settled'"]
+                        ['billing_status', "TEXT DEFAULT 'Not Settled'"],
+                        ['cancellation_type', "TEXT DEFAULT 'full_order'"]
                     ],
                     cancelled_order_items: [
                         ['kot_printed_quantity', 'INTEGER DEFAULT 0']

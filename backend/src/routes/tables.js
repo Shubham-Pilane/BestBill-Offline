@@ -672,7 +672,7 @@ async function recordCancelledOrderItem({
   }
 }
 
-async function recordCancelledOrder({ hotelId, orderId, tableId, items, kotPrinted = false, reason = '', user }) {
+async function recordCancelledOrder({ hotelId, orderId, tableId, items, kotPrinted = false, reason = '', cancellationType = 'full_order', user }) {
   if (!items || items.length === 0) return;
 
   const [orderInfoRes, tableInfoRes] = await Promise.all([
@@ -731,9 +731,11 @@ async function recordCancelledOrder({ hotelId, orderId, tableId, items, kotPrint
            total_amount = $3,
            kot_status = $4,
            cancelled_by = $5,
+           cancellation_type = $6,
+           cancellation_reason = CASE WHEN $7 != '' THEN $7 ELSE cancellation_reason END,
            cancel_date = CURRENT_TIMESTAMP
-       WHERE id = $6`,
-      [JSON.stringify(mergedItems), totalQty, totalAmount, nextKotStatus, cancelledBy, existingRow.id]
+       WHERE id = $8`,
+      [JSON.stringify(mergedItems), totalQty, totalAmount, nextKotStatus, cancelledBy, cancellationType, reason || '', existingRow.id]
     );
     return;
   }
@@ -743,8 +745,8 @@ async function recordCancelledOrder({ hotelId, orderId, tableId, items, kotPrint
 
   await db.query(
     `INSERT INTO cancelled_orders 
-     (hotel_id, order_number, table_id, table_number, floor, cancelled_by, items_json, total_quantity, total_amount, cancellation_reason, kot_status, billing_status)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
+     (hotel_id, order_number, table_id, table_number, floor, cancelled_by, items_json, total_quantity, total_amount, cancellation_reason, kot_status, billing_status, cancellation_type)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)`,
     [
       hotelId,
       orderNumber,
@@ -757,7 +759,8 @@ async function recordCancelledOrder({ hotelId, orderId, tableId, items, kotPrint
       totalAmount,
       reason,
       kotStatus,
-      billingStatus
+      billingStatus,
+      cancellationType
     ]
   );
 }
@@ -799,6 +802,7 @@ router.put('/:tableId/order/items/:itemId', auth, async (req, res) => {
           items: [{ name: itemRow.name, price: itemRow.price, quantity: removedQty }],
           kotPrinted: (itemRow.printed_quantity || 0) > 0,
           reason: 'Item removed from order',
+          cancellationType: 'item_removal',
           user: req.user
         }),
         recordCancelledOrderItem({
@@ -955,6 +959,7 @@ router.delete('/:tableId/order/items/:itemId', auth, async (req, res) => {
           items: [{ name: itemRow.name, price: itemRow.price, quantity: removedQty }],
           kotPrinted: (itemRow.printed_quantity || 0) > 0,
           reason: 'Item removed from order',
+          cancellationType: 'item_removal',
           user: req.user
         }),
         recordCancelledOrderItem({
@@ -1040,6 +1045,7 @@ router.post('/:tableId/clear-order', auth, async (req, res) => {
         items: itemsRes.rows.map(i => ({ name: i.name, price: i.price, quantity: i.quantity })),
         kotPrinted: hasPrintedItem,
         reason: reason || 'Table Cleared by user',
+        cancellationType: 'full_order',
         user: req.user
       });
     }
