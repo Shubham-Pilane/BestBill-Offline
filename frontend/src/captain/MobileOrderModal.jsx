@@ -8,6 +8,7 @@ import { QRCodeCanvas } from 'qrcode.react';
 import { useAuth } from '../context/AuthContext';
 import SwapModal from '../components/SwapModal';
 import CancelPasswordModal from '../components/CancelPasswordModal';
+import CancelledItemsModal from '../components/CancelledItemsModal';
 import { isTableCancelUnlocked, unlockTableCancelAuth, clearTableCancelAuth } from '../utils/cancelAuthTracker';
 // import { onUpdate } from '../services/socketService'; // Removed for PWA
 
@@ -28,6 +29,9 @@ const MobileOrderModal = ({ table, onClose, initialMenu, allTables: passedTables
   const [cancelPasswordChecked, setCancelPasswordChecked] = useState(false);
   const [showCancelPasswordModal, setShowCancelPasswordModal] = useState(false);
   const [pendingCancelAction, setPendingCancelAction] = useState(null);
+  const [cancelledItems, setCancelledItems] = useState([]);
+  const [showCancelledItemsModal, setShowCancelledItemsModal] = useState(false);
+  const [printingCancelledKot, setPrintingCancelledKot] = useState(false);
 
   useEffect(() => {
     const fetchInternalPwdStatus = async () => {
@@ -282,6 +286,7 @@ const MobileOrderModal = ({ table, onClose, initialMenu, allTables: passedTables
             setAllTables(passedTables || []);
         }
         setOrderItems(orderRes.data?.items || []);
+        setCancelledItems(orderRes.data?.cancelledItems || []);
         
         await fetchAllMenu();
         
@@ -301,6 +306,7 @@ const MobileOrderModal = ({ table, onClose, initialMenu, allTables: passedTables
       try {
         const orderRes = await api.get(`/tables/${table.id}/order`);
         setOrderItems(orderRes.data?.items || []);
+        setCancelledItems(orderRes.data?.cancelledItems || []);
       } catch (err) {}
     });
     return () => unsubscribe();
@@ -452,7 +458,10 @@ const MobileOrderModal = ({ table, onClose, initialMenu, allTables: passedTables
 
     try {
       const targetId = item.id || item.menu_item_id;
-      await api.put(`/tables/${table.id}/order/items/${targetId}`, { quantity: newQty });
+      const res = await api.put(`/tables/${table.id}/order/items/${targetId}`, { quantity: newQty });
+      if (res.data?.cancelledItems) {
+        setCancelledItems(res.data.cancelledItems);
+      }
       // We rely entirely on our optimistic state, no need to overwrite with API response
     } catch (err) {
       if (err.response?.status !== 404) {
@@ -485,6 +494,9 @@ const MobileOrderModal = ({ table, onClose, initialMenu, allTables: passedTables
     
     try {
       const res = await api.delete(`/tables/${table.id}/order/items/${itemId}`);
+      if (res.data?.cancelledItems) {
+        setCancelledItems(res.data.cancelledItems);
+      }
       if (res.data.order_deleted) {
          clearTableCancelAuth(table?.id);
          toast.success('Table Cleared', { icon: '✨' });
@@ -618,6 +630,28 @@ const MobileOrderModal = ({ table, onClose, initialMenu, allTables: passedTables
     } catch (err) {
       const errorMsg = err.response?.data?.message || 'Failed to print KOT';
       toast.error(errorMsg, { id: t });
+    }
+  };
+
+  const handlePrintCancelledKot = async () => {
+    setPrintingCancelledKot(true);
+    const tToast = toast.loading('Sending Cancelled Items KOT to printer...');
+    try {
+      const res = await api.post(`/tables/${table.id}/order/cancelled-kot`, {
+        waiter: user?.role === 'waiter' ? user.name : null
+      });
+      if (res.data?.cancelledItems) {
+        setCancelledItems(res.data.cancelledItems);
+      }
+      if (res.data?.success === false) {
+        toast.error(res.data.message || 'No new cancelled items to print', { id: tToast });
+        return;
+      }
+      toast.success('Cancelled Items KOT printed!', { id: tToast });
+    } catch (err) {
+      toast.error(err.response?.data?.message || 'Failed to print Cancelled Items KOT', { id: tToast });
+    } finally {
+      setPrintingCancelledKot(false);
     }
   };
   const printToken = async () => {
@@ -1354,17 +1388,42 @@ const MobileOrderModal = ({ table, onClose, initialMenu, allTables: passedTables
                 }}
               >
                 {/* Drawer Header */}
-                <div style={{ padding: 'max(env(safe-area-inset-top, 16px), 16px) 16px 12px 16px', borderBottom: '1px solid var(--border-color)', display: 'flex', alignItems: 'center', justifyContent: 'space-between', backgroundColor: 'var(--bg-card)' }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                    <Receipt size={16} color="#0ea5e9" />
-                    <h3 style={{ fontSize: '15px', fontWeight: 900, color: 'var(--text-primary)', margin: 0 }}>Active Selection ({orderItems.length})</h3>
+                <div style={{ padding: 'max(env(safe-area-inset-top, 16px), 16px) 16px 12px 16px', borderBottom: '1px solid var(--border-color)', display: 'flex', flexDirection: 'column', gap: '8px', backgroundColor: 'var(--bg-card)' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                      <Receipt size={16} color="#0ea5e9" />
+                      <h3 style={{ fontSize: '15px', fontWeight: 900, color: 'var(--text-primary)', margin: 0 }}>Active Selection ({orderItems.length})</h3>
+                    </div>
+                    <button 
+                      onClick={() => setIsMobileCartOpen(false)}
+                      style={{ padding: '6px 12px', borderRadius: '16px', backgroundColor: 'var(--border-rgba-05)', border: 'none', color: 'var(--text-primary)', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer', fontSize: '12px', fontWeight: 800, letterSpacing: '0.02em' }}
+                    >
+                      Back
+                    </button>
                   </div>
-                  <button 
-                    onClick={() => setIsMobileCartOpen(false)}
-                    style={{ padding: '6px 12px', borderRadius: '16px', backgroundColor: 'var(--border-rgba-05)', border: 'none', color: 'var(--text-primary)', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer', fontSize: '12px', fontWeight: 800, letterSpacing: '0.02em' }}
-                  >
-                    Back
-                  </button>
+                  {cancelledItems.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setShowCancelledItemsModal(true)}
+                      style={{
+                        alignSelf: 'flex-start',
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: '6px',
+                        padding: '5px 10px',
+                        borderRadius: '8px',
+                        backgroundColor: 'rgba(239, 68, 68, 0.12)',
+                        border: '1px solid rgba(239, 68, 68, 0.35)',
+                        color: '#ef4444',
+                        fontSize: '11px',
+                        fontWeight: 800,
+                        cursor: 'pointer'
+                      }}
+                    >
+                      <Ban size={12} />
+                      Cancelled Items ({cancelledItems.length})
+                    </button>
+                  )}
                 </div>
 
                 {/* Drawer Cart List - Compact to fit 6+ items easily */}
@@ -1655,11 +1714,35 @@ const MobileOrderModal = ({ table, onClose, initialMenu, allTables: passedTables
             <div className="order-modal-cart" style={{ width: '400px', backgroundColor: 'var(--bg-base)', display: 'flex', flexDirection: 'column' }}>
               
               {/* Active Selection Header */}
-              <div style={{ padding: '18px 20px', borderBottom: '1px solid var(--border-color)', display: 'flex', alignItems: 'center', gap: '10px' }}>
-                 <div style={{ width: '28px', height: '28px', borderRadius: '8px', backgroundColor: 'rgba(14, 165, 233, 0.15)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#0ea5e9' }}>
-                    <Receipt size={16} />
+              <div style={{ padding: '18px 20px', borderBottom: '1px solid var(--border-color)', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '10px', flexWrap: 'wrap' }}>
+                 <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                   <div style={{ width: '28px', height: '28px', borderRadius: '8px', backgroundColor: 'rgba(14, 165, 233, 0.15)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#0ea5e9' }}>
+                      <Receipt size={16} />
+                   </div>
+                   <h3 style={{ fontSize: '16px', fontWeight: 900, color: 'var(--text-primary)', margin: 0 }}>Active Selection</h3>
                  </div>
-                 <h3 style={{ fontSize: '16px', fontWeight: 900, color: 'var(--text-primary)', margin: 0 }}>Active Selection</h3>
+                 {cancelledItems.length > 0 && (
+                   <button
+                     type="button"
+                     onClick={() => setShowCancelledItemsModal(true)}
+                     style={{
+                       display: 'inline-flex',
+                       alignItems: 'center',
+                       gap: '5px',
+                       padding: '5px 10px',
+                       borderRadius: '8px',
+                       backgroundColor: 'rgba(239, 68, 68, 0.12)',
+                       border: '1px solid rgba(239, 68, 68, 0.35)',
+                       color: '#ef4444',
+                       fontSize: '11px',
+                       fontWeight: 800,
+                       cursor: 'pointer'
+                     }}
+                   >
+                     <Ban size={12} />
+                     Cancelled Items ({cancelledItems.length})
+                   </button>
+                 )}
               </div>
  
               {/* Cart Items List */}
@@ -2958,6 +3041,16 @@ const MobileOrderModal = ({ table, onClose, initialMenu, allTables: passedTables
       )}
 
       <SwapModal isOpen={isSwapModalOpen} onClose={() => setSwapModalOpen(false)} tables={allTables} onSwap={handleSwapTable} currentTable={table} />
+
+      <CancelledItemsModal
+        isOpen={showCancelledItemsModal}
+        onClose={() => setShowCancelledItemsModal(false)}
+        table={table}
+        cancelledItems={cancelledItems}
+        isMarathi={user?.app_language === 'mr'}
+        onPrintCancelledKot={handlePrintCancelledKot}
+        printing={printingCancelledKot}
+      />
 
       <CancelPasswordModal
         isOpen={showCancelPasswordModal}

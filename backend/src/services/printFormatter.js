@@ -178,17 +178,20 @@ function formatKOT(data) {
     tStr += ` - ${data.floor}`;
   }
 
+  const kotTitleEn = data.isCancelledKot ? 'CANCELLED ITEMS KOT' : 'KITCHEN ORDER';
+  const kotTitleMr = data.isCancelledKot ? 'रद्द केलेले पदार्थ KOT' : 'किचन ऑर्डर';
+
   if (isMarathi) {
-    const titleBuf = renderTextLineToRaster('किचन ऑर्डर', { ...paperOpt, isTitle: true, align: 'center' });
+    const titleBuf = renderTextLineToRaster(kotTitleMr, { ...paperOpt, isTitle: true, align: 'center' });
     if (titleBuf.length > 0) {
       builder.alignCenter();
       builder.bufferList.push(titleBuf);
       builder.bufferList.push(Buffer.from([0x0A]));
     } else {
-      builder.alignCenter().setFontDouble().bold().text(mg + 'KITCHEN ORDER');
+      builder.alignCenter().setFontDouble().bold().text(mg + kotTitleEn);
     }
   } else {
-    builder.alignCenter().setFontDouble().bold().text(mg + 'KITCHEN ORDER');
+    builder.alignCenter().setFontDouble().bold().text(mg + kotTitleEn);
   }
 
   builder.setFontNormal().bold(false).line('=', LINE_WIDTH);
@@ -230,6 +233,29 @@ function formatKOT(data) {
     }
   } else {
     builder.text(mg + `DATE: ${dateStr}`);
+  }
+
+  if (data.isCancelledKot) {
+    const cancelWarningMsg = '** ITEMS BELOW ARE CANCELLED. DO NOT PREPARE THEM IN THE KITCHEN. **';
+    if (isMarathi && !builder.isLargePrint) {
+      const warnBuf = renderTextLineToRaster(cancelWarningMsg, { ...paperOpt, align: 'center', bold: true, wrap: true });
+      if (warnBuf.length > 0) {
+        builder.alignCenter();
+        builder.bufferList.push(warnBuf);
+        builder.bufferList.push(Buffer.from([0x0A]));
+        builder.alignLeft();
+      } else {
+        builder.alignCenter().bold(true);
+        wrapTextByWords(cancelWarningMsg, LINE_WIDTH).forEach(line => builder.text(line));
+        builder.bold(false).alignLeft();
+      }
+    } else if (builder.isLargePrint) {
+      builder.alignCenter().bold(true).text(cancelWarningMsg).bold(false).alignLeft();
+    } else {
+      builder.alignCenter().bold(true);
+      wrapTextByWords(cancelWarningMsg, LINE_WIDTH).forEach(line => builder.text(line));
+      builder.bold(false).alignLeft();
+    }
   }
 
   builder.line('-', LINE_WIDTH).setFontNormal();
@@ -991,19 +1017,21 @@ function formatCancelOrder(data) {
   const is58mm = (data.printerSize === '58mm');
   const printFontSize = data.printFontSize || 'medium';
   const builder = new EscposBuilder(is58mm, printFontSize);
-  const LINE_WIDTH = data.charLimit || (is58mm ? 31 : 42);
-
-  let sidePad = 0;
-  if (!is58mm && LINE_WIDTH >= 42) {
-    sidePad = Math.floor((LINE_WIDTH - 42) / 2);
-  }
-  const mg = ' '.repeat(sidePad);
+  const LINE_WIDTH = data.charLimit ? Number(data.charLimit) : (is58mm ? 31 : 42);
+  const mg = '';
 
   builder.alignCenter().setFontDouble().bold(true).text('*** CANCELLED ORDER ***').bold(false).setFontNormal();
   builder.line('=', LINE_WIDTH);
 
-  const orderNumStr = String(data.orderNumber || data.id || 'N/A');
-  builder.alignLeft().bold(true).keyValue(`TABLE NO: ${data.table || 'N/A'}`, `ORD NO: #${orderNumStr}`, mg + padText(`TABLE NO: ${data.table || 'N/A'}`, LINE_WIDTH - 15) + padText(`ORD NO: #${orderNumStr}`, 15, 'right'), false).bold(false);
+  const rawOrderNum = String(data.orderNumber || data.id || 'N/A').trim();
+  const displayOrd = rawOrderNum.toUpperCase().startsWith('ORD-') ? rawOrderNum : `#${rawOrderNum}`;
+  const leftMeta = `TABLE NO: ${data.table || 'N/A'}`;
+  const rightMeta = `ORD NO: ${displayOrd}`;
+  const metaGap = LINE_WIDTH - leftMeta.length - rightMeta.length;
+  const metaFallback = metaGap >= 1
+    ? `${leftMeta}${' '.repeat(metaGap)}${rightMeta}`
+    : `${leftMeta}\n${rightMeta}`;
+  builder.alignLeft().bold(true).keyValue(leftMeta, rightMeta, metaFallback, false).bold(false);
 
   const cDate = data.cancelDate ? new Date(data.cancelDate) : new Date();
   builder.text(mg + `DATE: ${cDate.toLocaleDateString()} ${cDate.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`);
@@ -1014,10 +1042,10 @@ function formatCancelOrder(data) {
 
   builder.line('-', LINE_WIDTH);
 
-  const PRC_LEN = is58mm ? 6 : 8;
+  const PRC_LEN = is58mm ? 5 : 8;
   const QTY_LEN = is58mm ? 3 : 4;
   const TOT_LEN = is58mm ? 7 : 8;
-  const ACTUAL_ITEM_LEN = LINE_WIDTH - (PRC_LEN + QTY_LEN + TOT_LEN + 3);
+  const ACTUAL_ITEM_LEN = Math.max(10, LINE_WIDTH - (PRC_LEN + QTY_LEN + TOT_LEN + 3));
 
   const isMarathi = data.items && data.items.some(i => containsDevanagari(i.name));
   const paperOpt = { paperSize: is58mm ? '58mm' : '80mm', printFontSize };
@@ -1071,6 +1099,7 @@ function formatCancelOrder(data) {
 
     const nameStr = toTitleCase(String(i.name || 'Item'));
     const firstChunk = nameStr.substring(0, ACTUAL_ITEM_LEN);
+    let remainingStr = nameStr.substring(ACTUAL_ITEM_LEN);
 
     builder.text(
       mg + padText(firstChunk, ACTUAL_ITEM_LEN) + ' ' +
@@ -1078,6 +1107,13 @@ function formatCancelOrder(data) {
       padText(qty, QTY_LEN, 'right') + ' ' +
       padText(Math.round(amt), TOT_LEN, 'right')
     );
+
+    const SUB_CHUNK_LEN = Math.max(8, ACTUAL_ITEM_LEN - 2);
+    while (remainingStr.length > 0) {
+      const subChunk = remainingStr.substring(0, SUB_CHUNK_LEN);
+      builder.text(mg + '  ' + subChunk);
+      remainingStr = remainingStr.substring(SUB_CHUNK_LEN);
+    }
   });
 
   builder.line('-', LINE_WIDTH);
@@ -1090,10 +1126,10 @@ function formatCancelOrder(data) {
       builder.bufferList.push(totalBuf);
       builder.bufferList.push(Buffer.from([0x0A]));
     } else {
-      builder.bold(true).text(mg + padText(totalText, LINE_WIDTH, 'right')).bold(false);
+      builder.alignRight().bold(true).text(totalText).bold(false).alignLeft();
     }
   } else {
-    builder.alignRight().bold(true).text(builder.isLargePrint ? totalText : mg + padText(totalText, LINE_WIDTH, 'right')).bold(false).alignLeft();
+    builder.alignRight().bold(true).text(totalText).bold(false).alignLeft();
   }
 
   builder.line('=', LINE_WIDTH);

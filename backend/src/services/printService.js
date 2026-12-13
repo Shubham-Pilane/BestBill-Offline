@@ -107,7 +107,7 @@ class PrintService {
   /**
    * Generates and spools a KOT (Kitchen Order Ticket) payload.
    */
-  sendKOT({ hotelId, table, floor, waiter, items, notes }) {
+  sendKOT({ hotelId, table, floor, waiter, items, notes, lang, isCancelledKot = false }) {
     const payload = {
       type: 'KOT',
       printer: 'kitchen',
@@ -121,7 +121,9 @@ class PrintService {
         rasterBase64: item.rasterBase64,
         notes: item.notes || ''
       })),
-      notes: notes || ''
+      notes: notes || '',
+      lang: lang || undefined,
+      isCancelledKot: Boolean(isCancelledKot)
     };
 
     return this.emitPrintJob(hotelId, payload);

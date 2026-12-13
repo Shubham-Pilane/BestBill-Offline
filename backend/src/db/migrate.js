@@ -254,6 +254,26 @@ const syncSchema = async () => {
                 kot_status VARCHAR(50) DEFAULT 'Not Printed',
                 billing_status VARCHAR(50) DEFAULT 'Not Settled',
                 created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            )`,
+            `CREATE TABLE IF NOT EXISTS cancelled_order_items (
+                id SERIAL PRIMARY KEY,
+                hotel_id INTEGER REFERENCES hotels(id) ON DELETE CASCADE,
+                order_id INTEGER NOT NULL,
+                table_id INTEGER NOT NULL,
+                order_item_id INTEGER,
+                menu_item_id INTEGER,
+                item_number INTEGER,
+                item_name VARCHAR(255) NOT NULL,
+                marathi_name VARCHAR(255),
+                cancelled_quantity INTEGER NOT NULL,
+                original_quantity INTEGER DEFAULT 0,
+                cancellation_details TEXT,
+                kot_was_printed BOOLEAN DEFAULT false,
+                kot_printed_count INTEGER DEFAULT 0,
+                kot_printed_quantity INTEGER DEFAULT 0,
+                last_kot_printed_at TIMESTAMP,
+                cancelled_by VARCHAR(255),
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
             )`
         ];
 
@@ -286,6 +306,7 @@ const syncSchema = async () => {
             'CREATE INDEX IF NOT EXISTS idx_expenses_date ON expenses(expense_date)',
             'CREATE INDEX IF NOT EXISTS idx_cancelled_orders_hotel_id ON cancelled_orders(hotel_id)',
             'CREATE INDEX IF NOT EXISTS idx_cancelled_orders_date ON cancelled_orders(cancel_date)',
+            'CREATE INDEX IF NOT EXISTS idx_cancelled_order_items_order_id ON cancelled_order_items(order_id)',
             'CREATE UNIQUE INDEX IF NOT EXISTS idx_unique_recipes ON recipes(hotel_id, product_id)',
             'CREATE UNIQUE INDEX IF NOT EXISTS idx_unique_recipe_items ON recipe_items(recipe_id, inventory_item_id)'
         ];
@@ -329,6 +350,8 @@ const syncSchema = async () => {
             "ALTER TABLE tables ADD COLUMN IF NOT EXISTS floor VARCHAR(50) DEFAULT 'Floor 1'",
             "ALTER TABLE orders ADD COLUMN IF NOT EXISTS room_id INTEGER REFERENCES rooms(id) ON DELETE CASCADE",
             "ALTER TABLE orders ADD COLUMN IF NOT EXISTS owner_message TEXT",
+            "ALTER TABLE cancelled_order_items ADD COLUMN IF NOT EXISTS kot_printed_quantity INTEGER DEFAULT 0",
+            "UPDATE cancelled_order_items SET kot_printed_quantity = cancelled_quantity WHERE kot_printed_count > 0 AND (kot_printed_quantity IS NULL OR kot_printed_quantity = 0)",
             "ALTER TABLE orders ADD COLUMN IF NOT EXISTS guest_note TEXT",
             "ALTER TABLE orders ADD COLUMN IF NOT EXISTS is_delivered BOOLEAN DEFAULT false",
             "ALTER TABLE orders ADD COLUMN IF NOT EXISTS source VARCHAR(20) DEFAULT 'admin'",
@@ -480,6 +503,28 @@ const syncSchema = async () => {
                         name TEXT NOT NULL, 
                         created_at DATETIME DEFAULT CURRENT_TIMESTAMP, 
                         UNIQUE (hotel_id, menu_number)
+                    )
+                `);
+                db.sqliteDb.exec(`
+                    CREATE TABLE IF NOT EXISTS cancelled_order_items (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT,
+                        hotel_id INTEGER,
+                        order_id INTEGER NOT NULL,
+                        table_id INTEGER NOT NULL,
+                        order_item_id INTEGER,
+                        menu_item_id INTEGER,
+                        item_number INTEGER,
+                        item_name TEXT NOT NULL,
+                        marathi_name TEXT,
+                        cancelled_quantity INTEGER NOT NULL,
+                        original_quantity INTEGER DEFAULT 0,
+                        cancellation_details TEXT,
+                        kot_was_printed BOOLEAN DEFAULT 0,
+                        kot_printed_count INTEGER DEFAULT 0,
+                        kot_printed_quantity INTEGER DEFAULT 0,
+                        last_kot_printed_at TIMESTAMP,
+                        cancelled_by TEXT,
+                        created_at DATETIME DEFAULT CURRENT_TIMESTAMP
                     )
                 `);
 
@@ -634,6 +679,9 @@ const syncSchema = async () => {
                         ['cancellation_reason', 'TEXT'],
                         ['kot_status', "TEXT DEFAULT 'Not Printed'"],
                         ['billing_status', "TEXT DEFAULT 'Not Settled'"]
+                    ],
+                    cancelled_order_items: [
+                        ['kot_printed_quantity', 'INTEGER DEFAULT 0']
                     ]
                 };
 
@@ -841,6 +889,9 @@ const syncSchema = async () => {
 
                 // Backfill sequence for order_items if 0 or null
                 db.sqliteDb.exec("UPDATE order_items SET sequence = id WHERE sequence IS NULL OR sequence = 0");
+                try {
+                    db.sqliteDb.exec("UPDATE cancelled_order_items SET kot_printed_quantity = cancelled_quantity WHERE kot_printed_count > 0 AND (kot_printed_quantity IS NULL OR kot_printed_quantity = 0)");
+                } catch (_) {}
             } catch (e) {
                 console.error('[MIGRATION] SQLite ensure column error:', e.message);
             }

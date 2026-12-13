@@ -200,7 +200,7 @@ router.get('/:tableId/order', auth, async (req, res) => {
     const orderResult = await db.query(orderQuery, [tableId]);
     
     if (orderResult.rows.length === 0) {
-      return res.json({ order: null, items: [] });
+      return res.json({ order: null, items: [], cancelledItems: [] });
     }
 
     const order = orderResult.rows[0];
@@ -212,9 +212,12 @@ router.get('/:tableId/order', auth, async (req, res) => {
       WHERE oi.order_id = $1 AND oi.quantity > 0
       ORDER BY COALESCE(oi.sequence, 0) ASC, oi.created_at ASC
     `;
-    const itemsResult = await db.query(itemsQuery, [order.id]);
+    const [itemsResult, cancelledItems] = await Promise.all([
+      db.query(itemsQuery, [order.id]),
+      getOrderCancelledItems(order.id)
+    ]);
     
-    res.json({ order, items: itemsResult.rows });
+    res.json({ order, items: itemsResult.rows, cancelledItems });
   } catch (err) {
     console.error(err);
     res.status(500).json({ message: 'Server error fetching order' });
@@ -298,6 +301,119 @@ router.post('/:tableId/order/kot', auth, async (req, res) => {
   } catch (err) {
     console.error(err);
     res.status(500).json({ message: 'Error printing KOT' });
+  }
+});
+
+// Print Cancelled Items KOT for an active table order
+router.post('/:tableId/order/cancelled-kot', auth, async (req, res) => {
+  const { tableId } = req.params;
+  const { waiter } = req.body || {};
+
+  try {
+    const orderRes = await db.query(
+      "SELECT id, waiter_name, guest_note FROM orders WHERE table_id = $1 AND status = 'active'",
+      [tableId]
+    );
+    if (orderRes.rows.length === 0) {
+      return res.status(404).json({ message: 'No active order found' });
+    }
+
+    const orderId = orderRes.rows[0].id;
+    const allCancelled = await getOrderCancelledItems(orderId);
+    if (allCancelled.length === 0) {
+      return res.json({ success: false, message: 'No new cancelled item to print', cancelledItems: [] });
+    }
+
+    // Strict identical KOT validation: only unprinted cancelled quantities (eligible once)
+    const itemsToPrint = allCancelled
+      .map(row => {
+        const printedQty = Number(row.kot_printed_quantity || 0);
+        const totalCancelled = Number(row.cancelled_quantity || 0);
+        const unprintedQty = printedQty > 0
+          ? Math.max(0, totalCancelled - printedQty)
+          : (Number(row.kot_printed_count || 0) > 0 ? 0 : totalCancelled);
+        return { row, unprintedQty };
+      })
+      .filter(entry => entry.unprintedQty > 0);
+
+    if (itemsToPrint.length === 0) {
+      return res.json({
+        success: false,
+        message: 'No new cancelled item to print',
+        cancelledItems: allCancelled
+      });
+    }
+
+    const [tableRes, userRes] = await Promise.all([
+      db.query('SELECT table_number, floor FROM tables WHERE id = $1', [tableId]),
+      db.query('SELECT app_language, print_lang_kot FROM users WHERE id = $1', [req.user.id])
+    ]);
+
+    let printLangKot = (userRes && userRes.rows.length > 0) ? userRes.rows[0].print_lang_kot : 'en';
+    const appLang = (userRes && userRes.rows.length > 0) ? userRes.rows[0].app_language : 'en';
+    if (appLang === 'en') printLangKot = 'en';
+    if (appLang === 'mr') printLangKot = 'mr';
+
+    const groupedMap = new Map();
+    for (const { row, unprintedQty } of itemsToPrint) {
+      const displayName = printLangKot === 'mr' ? (row.marathi_name || row.item_name) : row.item_name;
+      const key = `${row.item_number || ''}::${displayName}`;
+      if (groupedMap.has(key)) {
+        groupedMap.get(key).quantity += unprintedQty;
+      } else {
+        groupedMap.set(key, {
+          name: displayName,
+          quantity: unprintedQty,
+          notes: ''
+        });
+      }
+    }
+    const printItems = Array.from(groupedMap.values());
+
+    const tableNumber = tableRes.rows[0]?.table_number || tableId;
+    let finalWaiter = waiter || orderRes.rows[0].waiter_name || req.user.name;
+    if (req.user.role === 'owner') {
+      finalWaiter = String(tableNumber).toLowerCase().includes('parcel') ? 'Parcel from Counter' : 'Owner';
+    }
+
+    const printService = require('../services/printService');
+    const printed = printService.sendKOT({
+      hotelId: req.user.hotel_id,
+      table: tableNumber,
+      floor: tableRes.rows[0]?.floor || '',
+      waiter: finalWaiter,
+      items: printItems,
+      notes: '',
+      lang: printLangKot,
+      isCancelledKot: true
+    });
+
+    if (!printed) {
+      return res.status(500).json({
+        success: false,
+        message: 'Failed to send Cancelled Items KOT to printer',
+        cancelledItems: allCancelled
+      });
+    }
+
+    // Mark printed ONLY after print operation succeeded
+    for (const { row } of itemsToPrint) {
+      await db.query(
+        'UPDATE cancelled_order_items SET kot_printed_quantity = cancelled_quantity, kot_printed_count = COALESCE(kot_printed_count, 0) + 1, last_kot_printed_at = CURRENT_TIMESTAMP WHERE id = $1',
+        [row.id]
+      );
+    }
+
+    const updatedCancelled = await getOrderCancelledItems(orderId);
+    return res.json({
+      success: true,
+      message: 'Cancelled Items KOT printed successfully',
+      printedCount: itemsToPrint.length,
+      cancelledItems: updatedCancelled
+    });
+  } catch (err) {
+    console.error('[CANCELLED KOT PRINT ERROR]', err);
+    res.status(500).json({ message: 'Error printing Cancelled Items KOT' });
   }
 });
 
@@ -443,6 +559,119 @@ router.put('/:tableId/order/items/:itemId/custom', auth, async (req, res) => {
   }
 });
 
+async function getOrderCancelledItems(orderId) {
+  if (!orderId) return [];
+  try {
+    const res = await db.query(
+      'SELECT * FROM cancelled_order_items WHERE order_id = $1 ORDER BY created_at ASC, id ASC',
+      [orderId]
+    );
+    return res.rows || [];
+  } catch (err) {
+    console.warn('[CANCELLED ORDER ITEMS] Fetch warning:', err.message);
+    return [];
+  }
+}
+
+async function recordCancelledOrderItem({
+  hotelId,
+  orderId,
+  tableId,
+  orderItemId = null,
+  menuItemId = null,
+  itemNumber = null,
+  itemName,
+  marathiName = null,
+  cancelledQuantity,
+  originalQuantity = 0,
+  cancellationDetails = 'Item removed from order',
+  kotWasPrinted = false,
+  user
+}) {
+  if (!orderId || !cancelledQuantity || cancelledQuantity <= 0) return;
+  try {
+    const cancelledBy = user?.name || (user?.role === 'owner' ? 'Owner' : 'Staff');
+    const cleanName = String(itemName || 'Other').trim();
+    const cleanDetails = String(cancellationDetails || 'Item removed from order')
+      .replace(/\s*\(?\b(?:qty|quantity)\b[^)]*\)?/gi, '')
+      .trim() || 'Item removed from order';
+
+    // Combine repeated cancellations of the same item within this order into one entry
+    let existingRes;
+    if (orderItemId) {
+      existingRes = await db.query(
+        'SELECT * FROM cancelled_order_items WHERE order_id = $1 AND order_item_id = $2 LIMIT 1',
+        [orderId, orderItemId]
+      );
+    }
+    if ((!existingRes || existingRes.rows.length === 0) && menuItemId) {
+      existingRes = await db.query(
+        'SELECT * FROM cancelled_order_items WHERE order_id = $1 AND menu_item_id = $2 LIMIT 1',
+        [orderId, menuItemId]
+      );
+    }
+    if (!existingRes || existingRes.rows.length === 0) {
+      existingRes = await db.query(
+        'SELECT * FROM cancelled_order_items WHERE order_id = $1 AND LOWER(item_name) = LOWER($2) LIMIT 1',
+        [orderId, cleanName]
+      );
+    }
+
+    if (existingRes && existingRes.rows.length > 0) {
+      const existing = existingRes.rows[0];
+      const mergedCancelledQty = Number(existing.cancelled_quantity || 0) + Number(cancelledQuantity);
+      const mergedOriginalQty = Math.max(Number(existing.original_quantity || 0), Number(originalQuantity || 0));
+      const existingPrintedQty = Number(existing.kot_printed_count || 0) > 0 && Number(existing.kot_printed_quantity || 0) === 0
+        ? Number(existing.cancelled_quantity || 0)
+        : Number(existing.kot_printed_quantity || 0);
+
+      await db.query(
+        `UPDATE cancelled_order_items
+         SET cancelled_quantity = $1,
+             original_quantity = $2,
+             cancellation_details = $3,
+             kot_was_printed = CASE WHEN $4 = 1 THEN 1 ELSE kot_was_printed END,
+             kot_printed_quantity = $5,
+             cancelled_by = $6
+         WHERE id = $7`,
+        [
+          mergedCancelledQty,
+          mergedOriginalQty,
+          cleanDetails,
+          kotWasPrinted ? 1 : 0,
+          existingPrintedQty,
+          cancelledBy,
+          existing.id
+        ]
+      );
+      return;
+    }
+
+    await db.query(
+      `INSERT INTO cancelled_order_items
+       (hotel_id, order_id, table_id, order_item_id, menu_item_id, item_number, item_name, marathi_name, cancelled_quantity, original_quantity, cancellation_details, kot_was_printed, kot_printed_quantity, cancelled_by)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, 0, $13)`,
+      [
+        hotelId,
+        orderId,
+        tableId,
+        orderItemId,
+        menuItemId,
+        itemNumber || null,
+        cleanName,
+        marathiName || null,
+        cancelledQuantity,
+        originalQuantity,
+        cleanDetails,
+        kotWasPrinted ? 1 : 0,
+        cancelledBy
+      ]
+    );
+  } catch (err) {
+    console.warn('[CANCELLED ORDER ITEMS] Record warning:', err.message);
+  }
+}
+
 async function recordCancelledOrder({ hotelId, orderId, tableId, items, kotPrinted = false, reason = '', user }) {
   if (!items || items.length === 0) return;
 
@@ -461,12 +690,56 @@ async function recordCancelledOrder({ hotelId, orderId, tableId, items, kotPrint
     quantity: parseInt(i.quantity || i.qty || 1, 10)
   }));
 
-  const totalQty = normalizedItems.reduce((sum, i) => sum + i.quantity, 0);
-  const totalAmount = normalizedItems.reduce((sum, i) => sum + (i.price * i.quantity), 0);
   const tableNumber = tableInfoRes.rows[0]?.table_number || `Table ${tableId}`;
   const floor = tableInfoRes.rows[0]?.floor || 'Floor 1';
   const cancelledBy = user?.name || (user?.role === 'owner' ? 'Owner' : 'Staff');
   const orderNumber = `ORD-${orderId}`;
+
+  // Combine multiple item cancellations on the same order into one record, merging quantities per item
+  const existingCancelRes = await db.query(
+    'SELECT * FROM cancelled_orders WHERE hotel_id = $1 AND order_number = $2 ORDER BY id DESC LIMIT 1',
+    [hotelId, orderNumber]
+  );
+
+  if (existingCancelRes.rows.length > 0) {
+    const existingRow = existingCancelRes.rows[0];
+    let mergedItems = [];
+    try {
+      mergedItems = JSON.parse(existingRow.items_json || '[]');
+    } catch (_) {}
+
+    for (const incoming of normalizedItems) {
+      const match = mergedItems.find(
+        m => String(m.name || '').trim().toLowerCase() === String(incoming.name || '').trim().toLowerCase()
+          && parseFloat(m.price || 0) === parseFloat(incoming.price || 0)
+      );
+      if (match) {
+        match.quantity = parseInt(match.quantity || 0, 10) + incoming.quantity;
+      } else {
+        mergedItems.push({ ...incoming });
+      }
+    }
+
+    const totalQty = mergedItems.reduce((sum, i) => sum + parseInt(i.quantity || 0, 10), 0);
+    const totalAmount = mergedItems.reduce((sum, i) => sum + (parseFloat(i.price || 0) * parseInt(i.quantity || 0, 10)), 0);
+    const nextKotStatus = (existingRow.kot_status === 'Printed' || kotStatus === 'Printed') ? 'Printed' : 'Not Printed';
+
+    await db.query(
+      `UPDATE cancelled_orders
+       SET items_json = $1,
+           total_quantity = $2,
+           total_amount = $3,
+           kot_status = $4,
+           cancelled_by = $5,
+           cancel_date = CURRENT_TIMESTAMP
+       WHERE id = $6`,
+      [JSON.stringify(mergedItems), totalQty, totalAmount, nextKotStatus, cancelledBy, existingRow.id]
+    );
+    return;
+  }
+
+  const totalQty = normalizedItems.reduce((sum, i) => sum + i.quantity, 0);
+  const totalAmount = normalizedItems.reduce((sum, i) => sum + (i.price * i.quantity), 0);
 
   await db.query(
     `INSERT INTO cancelled_orders 
@@ -495,8 +768,9 @@ router.put('/:tableId/order/items/:itemId', auth, async (req, res) => {
   const { itemId, tableId } = req.params;
   try {
     const itemQuery = await db.query(
-      `SELECT oi.order_id, oi.quantity, oi.printed_quantity, oi.max_quantity,
+      `SELECT oi.id, oi.order_id, oi.menu_item_id, oi.quantity, oi.printed_quantity, oi.max_quantity,
               COALESCE(oi.custom_name, mi.name, 'Other') as name,
+              mi.marathi_name, mi.item_number,
               COALESCE(oi.custom_price, mi.price, 0) as price
        FROM order_items oi
        LEFT JOIN menu_items mi ON oi.menu_item_id = mi.id
@@ -516,15 +790,33 @@ router.put('/:tableId/order/items/:itemId', auth, async (req, res) => {
 
     if (newQty < oldQty) {
       const removedQty = oldQty - newQty;
-      await recordCancelledOrder({
-        hotelId: req.user.hotel_id,
-        orderId,
-        tableId,
-        items: [{ name: itemRow.name, price: itemRow.price, quantity: removedQty }],
-        kotPrinted: (itemRow.printed_quantity || 0) > 0,
-        reason: newQty === 0 ? 'Item removed' : 'Item quantity reduced',
-        user: req.user
-      });
+      const detailsText = 'Item removed from order';
+      await Promise.all([
+        recordCancelledOrder({
+          hotelId: req.user.hotel_id,
+          orderId,
+          tableId,
+          items: [{ name: itemRow.name, price: itemRow.price, quantity: removedQty }],
+          kotPrinted: (itemRow.printed_quantity || 0) > 0,
+          reason: 'Item removed from order',
+          user: req.user
+        }),
+        recordCancelledOrderItem({
+          hotelId: req.user.hotel_id,
+          orderId,
+          tableId,
+          orderItemId: itemRow.id,
+          menuItemId: itemRow.menu_item_id,
+          itemNumber: itemRow.item_number,
+          itemName: itemRow.name,
+          marathiName: itemRow.marathi_name,
+          cancelledQuantity: removedQty,
+          originalQuantity: Math.max(currentMax, oldQty),
+          cancellationDetails: detailsText,
+          kotWasPrinted: (itemRow.printed_quantity || 0) > 0,
+          user: req.user
+        })
+      ]);
     }
 
     let orderDeleted = false;
@@ -540,7 +832,7 @@ router.put('/:tableId/order/items/:itemId', auth, async (req, res) => {
     notifyUpdate(req.user.hotel_id, 'table-update');
 
     if (orderDeleted) {
-      return res.json({ items: [], order_deleted: true });
+      return res.json({ items: [], cancelledItems: [], order_deleted: true });
     }
 
     const query2 = `
@@ -551,8 +843,11 @@ router.put('/:tableId/order/items/:itemId', auth, async (req, res) => {
       WHERE oi.order_id = $1 AND oi.quantity > 0
       ORDER BY COALESCE(oi.sequence, 0) ASC, oi.created_at ASC
     `;
-    const updatedItems = await db.query(query2, [orderId]);
-    res.json({ items: updatedItems.rows, order_deleted: false });
+    const [updatedItems, cancelledItems] = await Promise.all([
+      db.query(query2, [orderId]),
+      getOrderCancelledItems(orderId)
+    ]);
+    res.json({ items: updatedItems.rows, cancelledItems, order_deleted: false });
   } catch (err) {
     console.error(err);
     res.status(500).json({ message: 'Update failed' });
@@ -618,8 +913,9 @@ router.delete('/:tableId/order/items/:itemId', auth, async (req, res) => {
   
   try {
     const itemCheck = await db.query(
-      `SELECT oi.order_id, oi.printed_quantity, oi.quantity, oi.max_quantity,
+      `SELECT oi.id, oi.order_id, oi.menu_item_id, oi.printed_quantity, oi.quantity, oi.max_quantity,
               COALESCE(oi.custom_name, mi.name, 'Other') as name,
+              mi.marathi_name, mi.item_number,
               COALESCE(oi.custom_price, mi.price, 0) as price
        FROM order_items oi
        LEFT JOIN menu_items mi ON oi.menu_item_id = mi.id
@@ -629,16 +925,19 @@ router.delete('/:tableId/order/items/:itemId', auth, async (req, res) => {
     
     if (itemCheck.rows.length === 0) {
       const orderCheck = await db.query('SELECT id FROM orders WHERE table_id = $1 AND status = $2', [tableId, 'active']);
-      if (orderCheck.rows.length === 0) return res.json({ items: [], order_deleted: true });
+      if (orderCheck.rows.length === 0) return res.json({ items: [], cancelledItems: [], order_deleted: true });
       
-      const currentItems = await db.query(`
-        SELECT oi.id, oi.order_id, oi.menu_item_id, oi.quantity, oi.printed_quantity, oi.max_quantity, oi.is_manual, oi.custom_name, oi.custom_price, oi.notes, oi.sequence,
-               COALESCE(oi.custom_name, mi.name, 'Other') as name, mi.marathi_name, COALESCE(oi.custom_price, mi.price, 0) as price, mi.item_number
-        FROM order_items oi 
-        LEFT JOIN menu_items mi ON oi.menu_item_id = mi.id 
-        WHERE oi.order_id = $1 AND oi.quantity > 0 ORDER BY COALESCE(oi.sequence, 0) ASC, oi.created_at ASC
-      `, [orderCheck.rows[0].id]);
-      return res.json({ items: currentItems.rows, order_deleted: false });
+      const [currentItems, cancelledItems] = await Promise.all([
+        db.query(`
+          SELECT oi.id, oi.order_id, oi.menu_item_id, oi.quantity, oi.printed_quantity, oi.max_quantity, oi.is_manual, oi.custom_name, oi.custom_price, oi.notes, oi.sequence,
+                 COALESCE(oi.custom_name, mi.name, 'Other') as name, mi.marathi_name, COALESCE(oi.custom_price, mi.price, 0) as price, mi.item_number
+          FROM order_items oi 
+          LEFT JOIN menu_items mi ON oi.menu_item_id = mi.id 
+          WHERE oi.order_id = $1 AND oi.quantity > 0 ORDER BY COALESCE(oi.sequence, 0) ASC, oi.created_at ASC
+        `, [orderCheck.rows[0].id]),
+        getOrderCancelledItems(orderCheck.rows[0].id)
+      ]);
+      return res.json({ items: currentItems.rows, cancelledItems, order_deleted: false });
     }
 
     const itemRow = itemCheck.rows[0];
@@ -648,15 +947,32 @@ router.delete('/:tableId/order/items/:itemId', auth, async (req, res) => {
     await db.query('UPDATE order_items SET quantity = 0 WHERE id = $1', [itemId]);
 
     if (removedQty > 0) {
-      await recordCancelledOrder({
-        hotelId: req.user.hotel_id,
-        orderId,
-        tableId,
-        items: [{ name: itemRow.name, price: itemRow.price, quantity: removedQty }],
-        kotPrinted: (itemRow.printed_quantity || 0) > 0,
-        reason: 'Item removed',
-        user: req.user
-      });
+      await Promise.all([
+        recordCancelledOrder({
+          hotelId: req.user.hotel_id,
+          orderId,
+          tableId,
+          items: [{ name: itemRow.name, price: itemRow.price, quantity: removedQty }],
+          kotPrinted: (itemRow.printed_quantity || 0) > 0,
+          reason: 'Item removed from order',
+          user: req.user
+        }),
+        recordCancelledOrderItem({
+          hotelId: req.user.hotel_id,
+          orderId,
+          tableId,
+          orderItemId: itemRow.id,
+          menuItemId: itemRow.menu_item_id,
+          itemNumber: itemRow.item_number,
+          itemName: itemRow.name,
+          marathiName: itemRow.marathi_name,
+          cancelledQuantity: removedQty,
+          originalQuantity: Math.max(parseInt(itemRow.max_quantity || 0, 10), removedQty),
+          cancellationDetails: 'Item removed from order',
+          kotWasPrinted: (itemRow.printed_quantity || 0) > 0,
+          user: req.user
+        })
+      ]);
     }
 
     const remainingRes = await db.query('SELECT COALESCE(SUM(quantity), 0) as total_qty FROM order_items WHERE order_id = $1', [orderId]);
@@ -672,19 +988,22 @@ router.delete('/:tableId/order/items/:itemId', auth, async (req, res) => {
     
     if (isOrderCleared || totalActiveQty === 0) {
       notifyUpdate(req.user.hotel_id, 'table-update');
-      return res.json({ items: [], order_deleted: true });
+      return res.json({ items: [], cancelledItems: [], order_deleted: true });
     }
 
-    const updatedItems = await db.query(`
-      SELECT oi.id, oi.order_id, oi.menu_item_id, oi.quantity, oi.printed_quantity, oi.max_quantity, oi.is_manual, oi.custom_name, oi.custom_price, oi.notes, oi.sequence,
-             COALESCE(oi.custom_name, mi.name, 'Other') as name, mi.marathi_name, COALESCE(oi.custom_price, mi.price, 0) as price, mi.item_number
-      FROM order_items oi 
-      LEFT JOIN menu_items mi ON oi.menu_item_id = mi.id 
-      WHERE oi.order_id = $1 AND oi.quantity > 0 ORDER BY COALESCE(oi.sequence, 0) ASC, oi.created_at ASC
-    `, [orderId]);
+    const [updatedItems, cancelledItems] = await Promise.all([
+      db.query(`
+        SELECT oi.id, oi.order_id, oi.menu_item_id, oi.quantity, oi.printed_quantity, oi.max_quantity, oi.is_manual, oi.custom_name, oi.custom_price, oi.notes, oi.sequence,
+               COALESCE(oi.custom_name, mi.name, 'Other') as name, mi.marathi_name, COALESCE(oi.custom_price, mi.price, 0) as price, mi.item_number
+        FROM order_items oi 
+        LEFT JOIN menu_items mi ON oi.menu_item_id = mi.id 
+        WHERE oi.order_id = $1 AND oi.quantity > 0 ORDER BY COALESCE(oi.sequence, 0) ASC, oi.created_at ASC
+      `, [orderId]),
+      getOrderCancelledItems(orderId)
+    ]);
 
     notifyUpdate(req.user.hotel_id, 'table-update');
-    res.json({ items: updatedItems.rows, order_deleted: false });
+    res.json({ items: updatedItems.rows, cancelledItems, order_deleted: false });
 
   } catch (err) {
     console.error('Delete error:', err);
