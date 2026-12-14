@@ -3,24 +3,15 @@
 
 const unlockedTables = new Map();
 
-export function isTableCancelUnlocked(tableId, activeOrderId = null) {
-  if (tableId === undefined || tableId === null) return false;
-  const key = String(tableId);
-  const entry = unlockedTables.get(key);
-  if (!entry) return false;
-
-  if (entry.orderId && activeOrderId && Number(entry.orderId) !== Number(activeOrderId)) {
-    unlockedTables.delete(key);
-    return false;
-  }
-
-  return true;
+export function isTableCancelUnlocked() {
+  // Always require password verification on every individual item removal or cancellation
+  unlockedTables.clear();
+  return false;
 }
 
-export function unlockTableCancelAuth(tableId, orderId = null) {
-  if (tableId === undefined || tableId === null) return;
-  const key = String(tableId);
-  unlockedTables.set(key, { orderId: orderId ? Number(orderId) : null });
+export function unlockTableCancelAuth() {
+  // Intentionally do not persist per-table or session unlock state
+  unlockedTables.clear();
 }
 
 export function clearTableCancelAuth(tableId) {

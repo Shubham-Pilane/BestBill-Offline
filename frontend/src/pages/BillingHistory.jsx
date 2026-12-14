@@ -40,34 +40,73 @@ const BillingHistory = () => {
         return `${year}-${month}-${day}`;
     });
 
+    const formatLocalDate = (d) => {
+        const dateObj = d instanceof Date ? d : new Date(d);
+        if (isNaN(dateObj.getTime())) return '';
+        const year = dateObj.getFullYear();
+        const month = String(dateObj.getMonth() + 1).padStart(2, '0');
+        const day = String(dateObj.getDate()).padStart(2, '0');
+        return `${year}-${month}-${day}`;
+    };
+
+    const getCurrentWeekRange = () => {
+        const now = new Date();
+        const dayOfWeek = now.getDay();
+        const diffToMonday = dayOfWeek === 0 ? -6 : 1 - dayOfWeek;
+        const monday = new Date(now.getFullYear(), now.getMonth(), now.getDate() + diffToMonday);
+        const sunday = new Date(monday.getFullYear(), monday.getMonth(), monday.getDate() + 6);
+        return {
+            start: formatLocalDate(monday),
+            end: formatLocalDate(sunday)
+        };
+    };
+
     const [activeView, setActiveView] = useState('history'); // 'history' or 'analytics'
-    const [analyticsFilter, setAnalyticsFilter] = useState('Today'); // 'Today', 'Month', 'Year', 'Custom'
+    const [analyticsFilter, setAnalyticsFilter] = useState('Daily'); // 'Daily', 'Weekly', 'Monthly', 'Specific', 'Custom', 'Year'
     const [selectedMonth, setSelectedMonth] = useState(new Date().getMonth().toString());
     const [selectedYear, setSelectedYear] = useState(new Date().getFullYear().toString());
-    const [startDate, setStartDate] = useState(new Date().toISOString().split('T')[0]);
-    const [endDate, setEndDate] = useState(new Date().toISOString().split('T')[0]);
+    const [analyticsSpecificDate, setAnalyticsSpecificDate] = useState(() => formatLocalDate(new Date()));
+    const [startDate, setStartDate] = useState(() => formatLocalDate(new Date()));
+    const [endDate, setEndDate] = useState(() => formatLocalDate(new Date()));
     const [itemSortConfig, setItemSortConfig] = useState({ key: 'quantity', direction: 'desc' });
     const [itemSearchTerm, setItemSearchTerm] = useState('');
+    const [analyticsPage, setAnalyticsPage] = useState(1);
+    const analyticsItemsPerPage = 15;
     const [totalExpenses, setTotalExpenses] = useState(0);
 
     const fetchExpensesForAnalytics = async () => {
         try {
-            let expFilter = analyticsFilter;
+            let expFilter = 'Today';
             let sDate = startDate;
             let eDate = endDate;
 
-            if (analyticsFilter === 'Month') {
+            if (analyticsFilter === 'Daily') {
+                expFilter = 'Today';
+            } else if (analyticsFilter === 'Weekly') {
                 expFilter = 'Custom';
-                const y = parseInt(selectedYear);
-                const m = parseInt(selectedMonth);
-                const firstDay = new Date(y, m, 1);
-                const lastDay = new Date(y, m + 1, 0);
-                sDate = firstDay.toISOString().split('T')[0];
-                eDate = lastDay.toISOString().split('T')[0];
+                const { start, end } = getCurrentWeekRange();
+                sDate = start;
+                eDate = end;
+            } else if (analyticsFilter === 'Monthly') {
+                expFilter = 'Custom';
+                const y = parseInt(selectedYear, 10);
+                const m = parseInt(selectedMonth, 10);
+                sDate = formatLocalDate(new Date(y, m, 1));
+                eDate = formatLocalDate(new Date(y, m + 1, 0));
+            } else if (analyticsFilter === 'Specific') {
+                expFilter = 'Custom';
+                sDate = analyticsSpecificDate;
+                eDate = analyticsSpecificDate;
+            } else if (analyticsFilter === 'Custom') {
+                expFilter = 'Custom';
+                sDate = startDate;
+                eDate = endDate;
             } else if (analyticsFilter === 'Year') {
                 expFilter = 'Custom';
                 sDate = `${selectedYear}-01-01`;
                 eDate = `${selectedYear}-12-31`;
+            } else if (analyticsFilter === 'All') {
+                expFilter = 'All Time';
             }
 
             const res = await api.get('/expenses/summary', {
@@ -112,7 +151,7 @@ const BillingHistory = () => {
         if (isUnlocked) {
             fetchExpensesForAnalytics();
         }
-    }, [isUnlocked, analyticsFilter, selectedMonth, selectedYear, startDate, endDate]);
+    }, [isUnlocked, analyticsFilter, selectedMonth, selectedYear, analyticsSpecificDate, startDate, endDate]);
 
     const fetchHistory = async () => {
         setLoading(true);
@@ -202,11 +241,22 @@ const BillingHistory = () => {
         }
     };
 
+    const parseBillDate = (dateInput) => {
+        if (!dateInput) return null;
+        if (dateInput instanceof Date) return isNaN(dateInput.getTime()) ? null : dateInput;
+        const raw = String(dateInput).trim();
+        // SQLite CURRENT_TIMESTAMP in db.js is stored in localtime ("YYYY-MM-DD HH:MM:SS")
+        const normalized = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}(\.\d+)?$/.test(raw)
+            ? raw.replace(' ', 'T')
+            : raw;
+        const d = new Date(normalized);
+        return isNaN(d.getTime()) ? null : d;
+    };
+
     // Helper to extract local date string YYYY-MM-DD
     const getLocalDateString = (dateInput) => {
-        if (!dateInput) return '';
-        const d = new Date(dateInput);
-        if (isNaN(d.getTime())) return '';
+        const d = parseBillDate(dateInput);
+        if (!d) return '';
         const year = d.getFullYear();
         const month = String(d.getMonth() + 1).padStart(2, '0');
         const day = String(d.getDate()).padStart(2, '0');
@@ -262,20 +312,27 @@ const BillingHistory = () => {
 
     // --- Analytics View Logic ---
     const getFilteredAnalyticsBills = () => {
+        const todayStr = getLocalDateString(new Date());
+        const weekRange = getCurrentWeekRange();
+
         return bills.filter(b => {
-            const billDate = new Date(b.created_at);
-            if (analyticsFilter === 'Today') {
-                return billDate.toDateString() === new Date().toDateString();
-            } else if (analyticsFilter === 'Month') {
+            if (analyticsFilter === 'All') return true;
+            const billDate = parseBillDate(b.created_at);
+            const billLocalDateStr = getLocalDateString(b.created_at);
+            if (!billDate || !billLocalDateStr) return false;
+
+            if (analyticsFilter === 'Daily') {
+                return billLocalDateStr === todayStr;
+            } else if (analyticsFilter === 'Weekly') {
+                return billLocalDateStr >= weekRange.start && billLocalDateStr <= weekRange.end;
+            } else if (analyticsFilter === 'Monthly') {
                 return billDate.getMonth().toString() === selectedMonth && billDate.getFullYear().toString() === selectedYear;
+            } else if (analyticsFilter === 'Specific') {
+                return billLocalDateStr === analyticsSpecificDate;
+            } else if (analyticsFilter === 'Custom') {
+                return billLocalDateStr >= startDate && billLocalDateStr <= endDate;
             } else if (analyticsFilter === 'Year') {
                 return billDate.getFullYear().toString() === selectedYear;
-            } else if (analyticsFilter === 'Custom') {
-                const year = billDate.getFullYear();
-                const month = String(billDate.getMonth() + 1).padStart(2, '0');
-                const day = String(billDate.getDate()).padStart(2, '0');
-                const billLocalDateStr = `${year}-${month}-${day}`;
-                return billLocalDateStr >= startDate && billLocalDateStr <= endDate;
             }
             return false;
         });
@@ -299,20 +356,38 @@ const BillingHistory = () => {
     const itemSales = useMemo(() => {
         const itemMap = {};
         analyticsBills.forEach(b => {
-            if (b.parsedItems) {
+            if (Array.isArray(b.parsedItems)) {
                 b.parsedItems.forEach(item => {
-                    if (!itemMap[item.name]) {
-                        itemMap[item.name] = { name: item.name, quantity: 0, revenue: 0 };
+                    const itemName = String(item.name || 'Other').trim() || 'Other';
+                    const qty = Number(item.quantity || 0);
+                    const unitPrice = Number(item.price || 0);
+                    if (qty <= 0) return;
+
+                    if (!itemMap[itemName]) {
+                        itemMap[itemName] = {
+                            name: itemName,
+                            marathi_name: item.marathi_name || '',
+                            price: unitPrice,
+                            quantity: 0,
+                            revenue: 0
+                        };
                     }
-                    itemMap[item.name].quantity += item.quantity;
-                    itemMap[item.name].revenue += (item.price * item.quantity);
+                    itemMap[itemName].quantity += qty;
+                    itemMap[itemName].revenue += (unitPrice * qty);
+                    if (itemMap[itemName].quantity > 0) {
+                        itemMap[itemName].price = itemMap[itemName].revenue / itemMap[itemName].quantity;
+                    }
                 });
             }
         });
         
         let arr = Object.values(itemMap);
         if (itemSearchTerm) {
-            arr = arr.filter(i => i.name.toLowerCase().includes(itemSearchTerm.toLowerCase()));
+            const term = itemSearchTerm.toLowerCase();
+            arr = arr.filter(i => {
+                const mrName = (i.marathi_name || allItems.find(a => a.name === i.name)?.marathi_name || '').toLowerCase();
+                return i.name.toLowerCase().includes(term) || mrName.includes(term);
+            });
         }
         
         arr.sort((a, b) => {
@@ -326,7 +401,17 @@ const BillingHistory = () => {
         });
         
         return arr;
-    }, [analyticsBills, itemSortConfig, itemSearchTerm]);
+    }, [analyticsBills, allItems, itemSortConfig, itemSearchTerm]);
+
+    const totalItemQtySold = useMemo(() => itemSales.reduce((acc, i) => acc + i.quantity, 0), [itemSales]);
+    const totalItemSalesRevenue = useMemo(() => itemSales.reduce((acc, i) => acc + i.revenue, 0), [itemSales]);
+
+    useEffect(() => {
+        setAnalyticsPage(1);
+    }, [analyticsFilter, selectedMonth, selectedYear, analyticsSpecificDate, startDate, endDate, itemSearchTerm, itemSortConfig]);
+
+    const analyticsTotalPages = Math.ceil(itemSales.length / analyticsItemsPerPage);
+    const currentItemSales = itemSales.slice((analyticsPage - 1) * analyticsItemsPerPage, analyticsPage * analyticsItemsPerPage);
 
     // --- Yearly Analytics (12 Months) ---
     const yearlyData = useMemo(() => {
@@ -335,8 +420,8 @@ const BillingHistory = () => {
         const data = months.map(m => ({ month: m, parcelRev: 0, dineInRev: 0, totalRev: 0, cashRev: 0, onlineRev: 0 }));
         
         bills.forEach(b => {
-            const d = new Date(b.created_at);
-            if (d.getFullYear().toString() === selectedYear) {
+            const d = parseBillDate(b.created_at);
+            if (d && d.getFullYear().toString() === selectedYear) {
                 const isP = isParcel(b.table_number);
                 const amt = parseFloat(b.final_amount || 0);
                 const { cash: billCash, online: billOnline } = getBillCashAndOnline(b);
@@ -352,11 +437,95 @@ const BillingHistory = () => {
     }, [bills, analyticsFilter, selectedYear]);
 
     const uniqueYears = useMemo(() => {
-        const earliest = bills.length > 0 ? Math.min(...bills.map(b => new Date(b.created_at).getFullYear())) : new Date().getFullYear();
+        const parsedYears = bills
+            .map(b => parseBillDate(b.created_at)?.getFullYear())
+            .filter(y => Number.isFinite(y));
+        const earliest = parsedYears.length > 0 ? Math.min(...parsedYears) : new Date().getFullYear();
         const years = [];
         for (let i = new Date().getFullYear(); i >= earliest; i--) years.push(i.toString());
         return years;
     }, [bills]);
+
+    const analyticsFilterOptions = [
+        { value: 'Daily', label: 'Daily' },
+        { value: 'Weekly', label: 'Weekly' },
+        { value: 'Monthly', label: 'Monthly' },
+        { value: 'Specific', label: 'Specific Date' },
+        { value: 'Custom', label: 'Custom Range' },
+        { value: 'Year', label: 'Yearly' },
+        { value: 'All', label: 'All' }
+    ];
+
+    const renderAnalyticsFilters = () => (
+        <div style={{ display: 'flex', gap: '10px', alignItems: 'center', flexWrap: 'wrap' }}>
+            <div style={{ display: 'flex', backgroundColor: 'var(--bg-base)', border: '1px solid var(--bg-border)', borderRadius: '8px', padding: '4px', gap: '4px', flexWrap: 'wrap' }}>
+                {analyticsFilterOptions.map(opt => (
+                    <button
+                        key={opt.value}
+                        type="button"
+                        onClick={() => setAnalyticsFilter(opt.value)}
+                        style={{
+                            padding: '7px 12px',
+                            borderRadius: '6px',
+                            border: 'none',
+                            cursor: 'pointer',
+                            fontSize: '12px',
+                            fontWeight: 800,
+                            backgroundColor: analyticsFilter === opt.value ? '#0ea5e9' : 'transparent',
+                            color: analyticsFilter === opt.value ? '#ffffff' : 'var(--text-muted)',
+                            transition: 'all 0.15s'
+                        }}
+                    >
+                        {opt.label}
+                    </button>
+                ))}
+            </div>
+
+            {analyticsFilter === 'Monthly' && (
+                <>
+                    <select value={selectedMonth} onChange={e => setSelectedMonth(e.target.value)} style={{ padding: '8px 12px', borderRadius: '8px', border: '1px solid var(--bg-border)', backgroundColor: 'var(--bg-base)', color: 'var(--text-primary)', fontWeight: 700, outline: 'none', cursor: 'pointer', fontSize: '13px' }}>
+                        {monthsList.map(m => <option key={m.value} value={m.value}>{m.label}</option>)}
+                    </select>
+                    <select value={selectedYear} onChange={e => setSelectedYear(e.target.value)} style={{ padding: '8px 12px', borderRadius: '8px', border: '1px solid var(--bg-border)', backgroundColor: 'var(--bg-base)', color: 'var(--text-primary)', fontWeight: 700, outline: 'none', cursor: 'pointer', fontSize: '13px' }}>
+                        {uniqueYears.map(y => <option key={y} value={y}>{y}</option>)}
+                    </select>
+                </>
+            )}
+
+            {analyticsFilter === 'Year' && (
+                <select value={selectedYear} onChange={e => setSelectedYear(e.target.value)} style={{ padding: '8px 12px', borderRadius: '8px', border: '1px solid var(--bg-border)', backgroundColor: 'var(--bg-base)', color: 'var(--text-primary)', fontWeight: 700, outline: 'none', cursor: 'pointer', fontSize: '13px' }}>
+                    {uniqueYears.map(y => <option key={y} value={y}>{y}</option>)}
+                </select>
+            )}
+
+            {analyticsFilter === 'Specific' && (
+                <input 
+                    type="date" 
+                    value={analyticsSpecificDate} 
+                    onChange={e => setAnalyticsSpecificDate(e.target.value)} 
+                    style={{ padding: '7px 12px', borderRadius: '8px', border: '1px solid #0ea5e9', backgroundColor: 'var(--bg-base)', color: 'var(--text-primary)', fontWeight: 700, outline: 'none', cursor: 'pointer', fontSize: '13px' }}
+                />
+            )}
+
+            {analyticsFilter === 'Custom' && (
+                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                    <input 
+                        type="date" 
+                        value={startDate} 
+                        onChange={e => setStartDate(e.target.value)} 
+                        style={{ padding: '7px 12px', borderRadius: '8px', border: '1px solid #0ea5e9', backgroundColor: 'var(--bg-base)', color: 'var(--text-primary)', fontWeight: 700, outline: 'none', cursor: 'pointer', fontSize: '13px' }}
+                    />
+                    <span style={{ color: 'var(--text-muted)', fontWeight: 800, fontSize: '12px' }}>to</span>
+                    <input 
+                        type="date" 
+                        value={endDate} 
+                        onChange={e => setEndDate(e.target.value)} 
+                        style={{ padding: '7px 12px', borderRadius: '8px', border: '1px solid #0ea5e9', backgroundColor: 'var(--bg-base)', color: 'var(--text-primary)', fontWeight: 700, outline: 'none', cursor: 'pointer', fontSize: '13px' }}
+                    />
+                </div>
+            )}
+        </div>
+    );
 
     const monthsList = [
         { value: '0', label: 'January' }, { value: '1', label: 'February' }, { value: '2', label: 'March' }, { value: '3', label: 'April' },
@@ -455,11 +624,18 @@ const BillingHistory = () => {
             defaultStyle: { fontSize: 10 }
         };
 
-        if (analyticsFilter === 'Today' || analyticsFilter === 'Custom' || analyticsFilter === 'Month') {
-            if (analyticsFilter === 'Today') {
+        if (analyticsFilter !== 'Year') {
+            if (analyticsFilter === 'Daily') {
                 docDefinition.content.push({ text: `Date: ${new Date().toLocaleDateString()}`, margin: [0, 0, 0, 10] });
+            } else if (analyticsFilter === 'Weekly') {
+                const { start, end } = getCurrentWeekRange();
+                docDefinition.content.push({ text: `Week: ${new Date(start).toLocaleDateString()} to ${new Date(end).toLocaleDateString()}`, margin: [0, 0, 0, 10] });
+            } else if (analyticsFilter === 'Specific') {
+                docDefinition.content.push({ text: `Date: ${new Date(analyticsSpecificDate).toLocaleDateString()}`, margin: [0, 0, 0, 10] });
             } else if (analyticsFilter === 'Custom') {
                 docDefinition.content.push({ text: `Period: ${new Date(startDate).toLocaleDateString()} to ${new Date(endDate).toLocaleDateString()}`, margin: [0, 0, 0, 10] });
+            } else if (analyticsFilter === 'All') {
+                docDefinition.content.push({ text: 'Period: All Time', margin: [0, 0, 0, 10] });
             } else {
                 docDefinition.content.push({ text: `Selected Month: ${monthsList.find(m => m.value === selectedMonth)?.label} ${selectedYear}`, margin: [0, 0, 0, 10] });
             }
@@ -481,6 +657,32 @@ const BillingHistory = () => {
                 },
                 margin: [0, 0, 0, 20]
             });
+
+            if (itemSales.length > 0) {
+                const itemBody = [
+                    [
+                        { text: 'Item Name', style: 'tableHeader' },
+                        { text: 'Price (₹)', style: 'tableHeader' },
+                        { text: 'Quantity Sold', style: 'tableHeader' },
+                        { text: 'Revenue (₹)', style: 'tableHeader' }
+                    ]
+                ];
+                itemSales.forEach(item => {
+                    itemBody.push([
+                        item.name,
+                        item.price.toFixed(2),
+                        String(item.quantity),
+                        item.revenue.toFixed(2)
+                    ]);
+                });
+                docDefinition.content.push({ text: 'Item Sales Summary', style: 'subheader', margin: [0, 0, 0, 8] });
+                docDefinition.content.push({
+                    table: {
+                        widths: ['*', 'auto', 'auto', 'auto'],
+                        body: itemBody
+                    }
+                });
+            }
         } else if (analyticsFilter === 'Year') {
             docDefinition.content.push({ text: `Selected Year: ${selectedYear}`, margin: [0, 0, 0, 10] });
             
@@ -834,8 +1036,8 @@ const BillingHistory = () => {
                                 ) : (
                                     currentBills.map(bill => (
                                         <tr key={bill.id} style={{ transition: 'background-color 0.2s' }} onMouseOver={e => e.currentTarget.style.backgroundColor = 'var(--bg-base)'} onMouseOut={e => e.currentTarget.style.backgroundColor = 'transparent'}>
-                                            <td style={tdStyle}>#{bill.bill_number || bill.id}</td>
-                                            <td style={tdStyle}>{new Date(bill.created_at).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}</td>
+                                            <td style={tdStyle}>#{(bill.bill_number || bill.id)}</td>
+                                            <td style={tdStyle}>{(parseBillDate(bill.created_at) || new Date(bill.created_at)).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}</td>
                                             <td style={tdStyle}>
                                                 <span style={{ padding: '4px 8px', borderRadius: '4px', fontSize: '12px', fontWeight: 800, backgroundColor: isParcel(bill.table_number) ? 'rgba(245, 158, 11, 0.1)' : 'rgba(14, 165, 233, 0.1)', color: isParcel(bill.table_number) ? '#f59e0b' : '#0ea5e9' }}>
                                                     {isParcel(bill.table_number) ? 'PARCEL' : 'DINE-IN'}
@@ -903,47 +1105,7 @@ const BillingHistory = () => {
                         </div>
                         
                         <div style={{ display: 'flex', gap: '12px', alignItems: 'center', flexWrap: 'wrap' }}>
-                            <select value={analyticsFilter} onChange={e => setAnalyticsFilter(e.target.value)} style={{ padding: '10px 16px', borderRadius: '8px', border: '1px solid var(--bg-border)', backgroundColor: 'var(--bg-base)', color: 'var(--text-primary)', fontWeight: 700, outline: 'none', cursor: 'pointer' }}>
-                                <option value="Today">Today</option>
-                                <option value="Month">Monthly</option>
-                                <option value="Year">Yearly</option>
-                                <option value="Custom">Custom Range</option>
-                            </select>
-
-                            {analyticsFilter === 'Month' && (
-                                <>
-                                    <select value={selectedMonth} onChange={e => setSelectedMonth(e.target.value)} style={{ padding: '10px 16px', borderRadius: '8px', border: '1px solid var(--bg-border)', backgroundColor: 'var(--bg-base)', color: 'var(--text-primary)', fontWeight: 700, outline: 'none', cursor: 'pointer' }}>
-                                        {monthsList.map(m => <option key={m.value} value={m.value}>{m.label}</option>)}
-                                    </select>
-                                    <select value={selectedYear} onChange={e => setSelectedYear(e.target.value)} style={{ padding: '10px 16px', borderRadius: '8px', border: '1px solid var(--bg-border)', backgroundColor: 'var(--bg-base)', color: 'var(--text-primary)', fontWeight: 700, outline: 'none', cursor: 'pointer' }}>
-                                        {uniqueYears.map(y => <option key={y} value={y}>{y}</option>)}
-                                    </select>
-                                </>
-                            )}
-                            
-                            {analyticsFilter === 'Year' && (
-                                <select value={selectedYear} onChange={e => setSelectedYear(e.target.value)} style={{ padding: '10px 16px', borderRadius: '8px', border: '1px solid var(--bg-border)', backgroundColor: 'var(--bg-base)', color: 'var(--text-primary)', fontWeight: 700, outline: 'none', cursor: 'pointer' }}>
-                                    {uniqueYears.map(y => <option key={y} value={y}>{y}</option>)}
-                                </select>
-                            )}
-
-                            {analyticsFilter === 'Custom' && (
-                                <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                                    <input 
-                                        type="date" 
-                                        value={startDate} 
-                                        onChange={e => setStartDate(e.target.value)} 
-                                        style={{ padding: '8px 12px', borderRadius: '8px', border: '1px solid var(--bg-border)', backgroundColor: 'var(--bg-base)', color: 'var(--text-primary)', fontWeight: 700, outline: 'none', cursor: 'pointer' }}
-                                    />
-                                    <span style={{ color: 'var(--text-muted)', fontWeight: 800 }}>to</span>
-                                    <input 
-                                        type="date" 
-                                        value={endDate} 
-                                        onChange={e => setEndDate(e.target.value)} 
-                                        style={{ padding: '8px 12px', borderRadius: '8px', border: '1px solid var(--bg-border)', backgroundColor: 'var(--bg-base)', color: 'var(--text-primary)', fontWeight: 700, outline: 'none', cursor: 'pointer' }}
-                                    />
-                                </div>
-                            )}
+                            {renderAnalyticsFilters()}
 
                             <button onClick={exportPDF} style={{ display: 'flex', alignItems: 'center', gap: '8px', padding: '10px 16px', borderRadius: '8px', border: 'none', backgroundColor: '#f43f5e', color: 'white', fontWeight: 800, cursor: 'pointer' }}>
                                 <Download size={16} /> Export PDF
@@ -1060,54 +1222,84 @@ const BillingHistory = () => {
                             </div>
                         </div>
                     )}
-                    {(analyticsFilter === 'Today' || analyticsFilter === 'Custom') && (
-                        <div style={{ marginTop: '16px' }}>
-                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px' }}>
+                    <div style={{ marginTop: '16px' }}>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px', flexWrap: 'wrap', gap: '12px' }}>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
                                 <h4 style={{ margin: 0, fontSize: '15px', fontWeight: 800, color: 'var(--text-secondary)', textTransform: 'uppercase', letterSpacing: '0.05em' }}>Item Sales Summary</h4>
-                                <div style={{ position: 'relative', width: '250px' }}>
-                                    <Search style={{ position: 'absolute', top: '10px', left: '12px', color: 'var(--text-muted)' }} size={14} />
-                                    <input 
-                                        placeholder="Search Items..."
-                                        value={itemSearchTerm}
-                                        onChange={(e) => setItemSearchTerm(e.target.value)}
-                                        style={{width: '100%', backgroundColor: 'var(--bg-base)', border: '1px solid var(--bg-border)', color: 'var(--text-primary)', padding: '8px 12px 8px 36px', borderRadius: '6px', outline: 'none', fontWeight: 600, fontSize: '13px' }}
-                                    />
-                                </div>
+                                <span style={{ fontSize: '12px', fontWeight: 800, color: '#0ea5e9', backgroundColor: 'rgba(14, 165, 233, 0.12)', padding: '3px 10px', borderRadius: '999px' }}>
+                                    {itemSales.length} {itemSales.length === 1 ? 'Item' : 'Items'}
+                                </span>
+                                <span style={{ fontSize: '12px', fontWeight: 800, color: '#8b5cf6', backgroundColor: 'rgba(139, 92, 246, 0.12)', padding: '3px 10px', borderRadius: '999px' }}>
+                                    Total Qty: {totalItemQtySold}
+                                </span>
+                                <span style={{ fontSize: '12px', fontWeight: 800, color: '#10b981', backgroundColor: 'rgba(16, 185, 129, 0.12)', padding: '3px 10px', borderRadius: '999px' }}>
+                                    ₹{totalItemSalesRevenue.toFixed(2)}
+                                </span>
                             </div>
-                            <div style={{ overflowX: 'auto', borderRadius: '12px', border: '1px solid var(--bg-border)' }}>
-                                <table style={tableStyle}>
-                                    <thead>
-                                        <tr>
-                                            <th style={{...thStyle, cursor: 'pointer'}} onClick={() => handleSort('name')}>
-                                                <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>Item Name {itemSortConfig.key === 'name' && (itemSortConfig.direction === 'asc' ? <ArrowUp size={12}/> : <ArrowDown size={12}/>)}</div>
-                                            </th>
-                                            <th style={{...thStyle, cursor: 'pointer'}} onClick={() => handleSort('quantity')}>
-                                                <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>Quantity Sold {itemSortConfig.key === 'quantity' && (itemSortConfig.direction === 'asc' ? <ArrowUp size={12}/> : <ArrowDown size={12}/>)}</div>
-                                            </th>
-                                            <th style={{...thStyle, cursor: 'pointer'}} onClick={() => handleSort('revenue')}>
-                                                <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>Revenue Generated {itemSortConfig.key === 'revenue' && (itemSortConfig.direction === 'asc' ? <ArrowUp size={12}/> : <ArrowDown size={12}/>)}</div>
-                                            </th>
-                                        </tr>
-                                    </thead>
-                                    <tbody>
-                                        {itemSales.length === 0 ? (
-                                            <tr>
-                                                <td colSpan="3" style={{ textAlign: 'center', padding: '24px', color: 'var(--text-muted)' }}>No items sold in this period.</td>
-                                            </tr>
-                                        ) : (
-                                            itemSales.map((item, i) => (
-                                                <tr key={i}>
-                                                    <td style={tdStyle}>{user?.app_language === 'mr' ? (allItems.find(a => a.name === item.name)?.marathi_name || item.name) : item.name}</td>
-                                                    <td style={tdStyle}>{item.quantity}</td>
-                                                    <td style={{...tdStyle, color: '#10b981', fontWeight: 800}}>₹{item.revenue.toFixed(2)}</td>
-                                                </tr>
-                                            ))
-                                        )}
-                                    </tbody>
-                                </table>
+                            <div style={{ position: 'relative', width: '250px' }}>
+                                <Search style={{ position: 'absolute', top: '10px', left: '12px', color: 'var(--text-muted)' }} size={14} />
+                                <input 
+                                    placeholder="Search Items..."
+                                    value={itemSearchTerm}
+                                    onChange={(e) => setItemSearchTerm(e.target.value)}
+                                    style={{width: '100%', backgroundColor: 'var(--bg-base)', border: '1px solid var(--bg-border)', color: 'var(--text-primary)', padding: '8px 12px 8px 36px', borderRadius: '6px', outline: 'none', fontWeight: 600, fontSize: '13px' }}
+                                />
                             </div>
                         </div>
-                    )}
+
+                        <div style={{ marginBottom: '16px' }}>
+                            {renderAnalyticsFilters()}
+                        </div>
+
+                        <div style={{ overflowX: 'auto', borderRadius: '12px', border: '1px solid var(--bg-border)' }}>
+                            <table style={tableStyle}>
+                                <thead>
+                                    <tr>
+                                        <th style={{...thStyle, cursor: 'pointer'}} onClick={() => handleSort('name')}>
+                                            <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>Item Name {itemSortConfig.key === 'name' && (itemSortConfig.direction === 'asc' ? <ArrowUp size={12}/> : <ArrowDown size={12}/>)}</div>
+                                        </th>
+                                        <th style={{...thStyle, cursor: 'pointer'}} onClick={() => handleSort('price')}>
+                                            <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>Price {itemSortConfig.key === 'price' && (itemSortConfig.direction === 'asc' ? <ArrowUp size={12}/> : <ArrowDown size={12}/>)}</div>
+                                        </th>
+                                        <th style={{...thStyle, cursor: 'pointer'}} onClick={() => handleSort('quantity')}>
+                                            <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>Quantity Sold {itemSortConfig.key === 'quantity' && (itemSortConfig.direction === 'asc' ? <ArrowUp size={12}/> : <ArrowDown size={12}/>)}</div>
+                                        </th>
+                                        <th style={{...thStyle, cursor: 'pointer'}} onClick={() => handleSort('revenue')}>
+                                            <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>Revenue Generated {itemSortConfig.key === 'revenue' && (itemSortConfig.direction === 'asc' ? <ArrowUp size={12}/> : <ArrowDown size={12}/>)}</div>
+                                        </th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    {currentItemSales.length === 0 ? (
+                                        <tr>
+                                            <td colSpan="4" style={{ textAlign: 'center', padding: '24px', color: 'var(--text-muted)' }}>No items sold in this period.</td>
+                                        </tr>
+                                    ) : (
+                                        currentItemSales.map((item, i) => (
+                                            <tr key={item.name + '-' + i}>
+                                                <td style={tdStyle}>{user?.app_language === 'mr' ? (item.marathi_name || allItems.find(a => a.name === item.name)?.marathi_name || item.name) : item.name}</td>
+                                                <td style={tdStyle}>₹{item.price.toFixed(2)}</td>
+                                                <td style={{...tdStyle, fontWeight: 700}}>{item.quantity}</td>
+                                                <td style={{...tdStyle, color: '#10b981', fontWeight: 800}}>₹{item.revenue.toFixed(2)}</td>
+                                            </tr>
+                                        ))
+                                    )}
+                                </tbody>
+                            </table>
+                        </div>
+                        {analyticsTotalPages > 1 && (
+                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', marginTop: '16px', flexWrap: 'wrap' }}>
+                                <span style={{ fontSize: '13px', fontWeight: 700, color: 'var(--text-muted)' }}>
+                                    Showing {((analyticsPage - 1) * analyticsItemsPerPage) + 1}–{Math.min(analyticsPage * analyticsItemsPerPage, itemSales.length)} of {itemSales.length} items
+                                </span>
+                                <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                                    <button disabled={analyticsPage === 1} onClick={() => setAnalyticsPage(p => p - 1)} style={{ padding: '8px 16px', borderRadius: '8px', border: '1px solid var(--bg-border)', backgroundColor: 'var(--bg-card)', color: 'var(--text-primary)', cursor: analyticsPage === 1 ? 'default' : 'pointer' }}>Prev</button>
+                                    <span style={{ padding: '8px 16px', fontWeight: 800, color: 'var(--text-primary)' }}>{analyticsPage} / {analyticsTotalPages}</span>
+                                    <button disabled={analyticsPage === analyticsTotalPages} onClick={() => setAnalyticsPage(p => p + 1)} style={{ padding: '8px 16px', borderRadius: '8px', border: '1px solid var(--bg-border)', backgroundColor: 'var(--bg-card)', color: 'var(--text-primary)', cursor: analyticsPage === analyticsTotalPages ? 'default' : 'pointer' }}>Next</button>
+                                </div>
+                            </div>
+                        )}
+                    </div>
                 </div>
             )}
 

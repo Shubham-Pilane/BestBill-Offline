@@ -10,7 +10,7 @@ const inventoryRepository = require('../repositories/inventoryRepository');
 router.get('/history', auth, async (req, res) => {
   try {
     const result = await db.query(`
-      SELECT b.*, t.table_number, o.created_at as order_time,
+      SELECT b.*, COALESCE(t.table_number, 'Room ' || r.room_number, 'Parcel') as table_number, o.created_at as order_time,
              (
                 SELECT json_group_array(json_object('name', COALESCE(oi.custom_name, mi.name, 'Other'), 'marathi_name', mi.marathi_name, 'quantity', oi.quantity, 'price', COALESCE(oi.custom_price, mi.price, 0), 'notes', oi.notes))
                 FROM order_items oi
@@ -20,10 +20,10 @@ router.get('/history', auth, async (req, res) => {
              ) as items_json
       FROM bills b 
       JOIN orders o ON b.order_id = o.id 
-      JOIN tables t ON o.table_id = t.id 
-      WHERE t.hotel_id = $1 
-        AND b.created_at >= datetime('now', '-1 year')
-      ORDER BY b.created_at DESC`, 
+      LEFT JOIN tables t ON o.table_id = t.id 
+      LEFT JOIN rooms r ON o.room_id = r.id
+      WHERE (t.hotel_id = $1 OR r.hotel_id = $1)
+      ORDER BY b.created_at DESC, b.id DESC`, 
       [req.user.hotel_id]
     );
     res.json(result.rows);
