@@ -36,6 +36,7 @@ CREATE TABLE public.bills (
     customer_phone character varying(20),
     created_at timestamp without time zone DEFAULT CURRENT_TIMESTAMP,
     is_paid boolean DEFAULT false,
+    is_printed boolean DEFAULT false,
     payment_method character varying(50),
     discount_percentage numeric(5,2) DEFAULT 0
 );

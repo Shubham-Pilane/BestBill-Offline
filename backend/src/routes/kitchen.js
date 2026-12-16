@@ -3,20 +3,22 @@ const db = require('../db/db');
 const auth = require('../middleware/auth');
 const { notifyUpdate } = require('../socket');
 const printService = require('../services/printService');
+const { businessDateSql, currentBusinessDateSql } = require('../utils/businessDay');
 const router = express.Router();
 
 // Get kitchen orders (KOT History & Live Display)
 router.get('/orders', auth, async (req, res) => {
   try {
     const { filter } = req.query; // 'today', 'yesterday', 'all'
-    
-    let dateCondition = "AND date(o.kot_sent_at) = date('now', 'localtime')";
+    const kotBizDate = businessDateSql('o.kot_sent_at');
+
+    let dateCondition = `AND ${kotBizDate} = ${currentBusinessDateSql(0)}`;
     if (filter === 'yesterday') {
-      dateCondition = "AND date(o.kot_sent_at) = date('now', 'localtime', '-1 day')";
+      dateCondition = `AND ${kotBizDate} = ${currentBusinessDateSql(-1)}`;
     } else if (filter === 'all') {
-      dateCondition = "AND o.kot_sent_at >= datetime('now', '-30 days')";
+      dateCondition = `AND ${kotBizDate} >= ${currentBusinessDateSql(-30)}`;
     } else if (filter === 'active') {
-      dateCondition = "AND date(o.kot_sent_at) = date('now', 'localtime') AND COALESCE(o.is_prepared, false) = false";
+      dateCondition = `AND ${kotBizDate} = ${currentBusinessDateSql(0)} AND COALESCE(o.is_prepared, false) = false`;
     }
 
     const ordersResult = await db.query(

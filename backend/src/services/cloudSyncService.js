@@ -1,12 +1,10 @@
 const db = require('../db/db');
 const configManager = require('../config/configManager');
+const { getBusinessDateString, businessDateSql, currentBusinessDateSql } = require('../utils/businessDay');
 
-// Helper to get local date string YYYY-MM-DD
+// Helper to get business date string YYYY-MM-DD (2:00 AM reset)
 function getLocalDateString(d = new Date()) {
-  const year = d.getFullYear();
-  const month = String(d.getMonth() + 1).padStart(2, '0');
-  const day = String(d.getDate()).padStart(2, '0');
-  return `${year}-${month}-${day}`;
+  return getBusinessDateString(d);
 }
 
 function generate5CharHotelCode() {
@@ -85,7 +83,7 @@ async function getDailyAnalyticsData(targetDateStr) {
          COALESCE(SUM(CASE WHEN LOWER(payment_method) IN ('upi', 'online', 'card') THEN final_amount WHEN LOWER(payment_method) = 'partial' THEN COALESCE(online_amount, 0) ELSE 0 END), 0) as online_collection,
          COUNT(*) as total_orders
        FROM bills
-       WHERE date(created_at) = date($1)`,
+       WHERE ${businessDateSql('created_at')} = date($1)`,
       [targetDateStr]
     );
     const rev = revRes.rows[0] || { total_revenue: 0, cash_collection: 0, online_collection: 0, total_orders: 0 };
@@ -98,7 +96,7 @@ async function getDailyAnalyticsData(targetDateStr) {
        FROM bills b
        JOIN orders o ON b.order_id = o.id
        LEFT JOIN tables t ON o.table_id = t.id
-       WHERE date(b.created_at) = date($1)`,
+       WHERE ${businessDateSql('b.created_at')} = date($1)`,
       [targetDateStr]
     );
     const salesType = salesTypeRes.rows[0] || { dine_in_sales: 0, parcel_sales: 0 };
@@ -110,7 +108,7 @@ async function getDailyAnalyticsData(targetDateStr) {
          COUNT(*) as tx_count, 
          COALESCE(SUM(final_amount), 0) as total_amount
        FROM bills
-       WHERE date(created_at) = date($1)
+       WHERE ${businessDateSql('created_at')} = date($1)
        GROUP BY payment_method`,
       [targetDateStr]
     );
@@ -126,7 +124,7 @@ async function getDailyAnalyticsData(targetDateStr) {
        LEFT JOIN menu_items mi ON oi.menu_item_id = mi.id
        JOIN orders o ON oi.order_id = o.id
        JOIN bills b ON b.order_id = o.id
-       WHERE date(b.created_at) = date($1) AND oi.quantity > 0
+       WHERE ${businessDateSql('b.created_at')} = date($1) AND oi.quantity > 0
        GROUP BY COALESCE(oi.custom_name, mi.name, 'Other')
        ORDER BY qty DESC
        LIMIT 10`,
@@ -330,10 +328,11 @@ async function performCloudSync() {
     }
 
     // 3. Upsert Analytics Snapshots in `analytics_snapshots` table for past 30 days
+    const bizDateExpr = businessDateSql('created_at');
     const datesRes = await db.query(
-      `SELECT DISTINCT date(created_at) as snapshot_date 
+      `SELECT DISTINCT ${bizDateExpr} as snapshot_date 
        FROM bills 
-       WHERE date(created_at) >= date('now', '-30 days')
+       WHERE ${bizDateExpr} >= ${currentBusinessDateSql(-30)}
        ORDER BY snapshot_date DESC`
     ).catch(() => ({ rows: [] }));
 

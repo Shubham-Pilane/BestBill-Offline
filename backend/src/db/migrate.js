@@ -1,5 +1,6 @@
 const db = require('./db');
 const bcrypt = require('bcryptjs');
+const { getBusinessDateString } = require('../utils/businessDay');
 
 const syncSchema = async () => {
     console.log('[MIGRATION] Starting database synchronization...');
@@ -399,6 +400,7 @@ const syncSchema = async () => {
             "ALTER TABLE bills ADD COLUMN IF NOT EXISTS discount_type VARCHAR(20) DEFAULT 'percentage'",
             "ALTER TABLE bills ADD COLUMN IF NOT EXISTS discount_amount DECIMAL(10,2) DEFAULT 0",
             "ALTER TABLE bills ADD COLUMN IF NOT EXISTS bill_number INTEGER",
+            "ALTER TABLE bills ADD COLUMN IF NOT EXISTS is_printed BOOLEAN DEFAULT false",
             "UPDATE bills SET cash_amount = final_amount WHERE (cash_amount IS NULL OR cash_amount = 0) AND (online_amount IS NULL OR online_amount = 0) AND LOWER(payment_method) = 'cash'",
             "UPDATE bills SET online_amount = final_amount WHERE (cash_amount IS NULL OR cash_amount = 0) AND (online_amount IS NULL OR online_amount = 0) AND LOWER(payment_method) IN ('upi', 'online', 'card')",
             "UPDATE bills SET online_amount = CASE WHEN final_amount <= 0 THEN 0 WHEN cash_amount > final_amount THEN 0 ELSE ROUND(final_amount - cash_amount, 2) END, cash_amount = CASE WHEN final_amount <= 0 THEN 0 WHEN cash_amount > final_amount THEN final_amount ELSE cash_amount END WHERE LOWER(payment_method) = 'partial' AND ROUND(COALESCE(cash_amount, 0) + COALESCE(online_amount, 0), 2) != ROUND(final_amount, 2)",
@@ -623,7 +625,8 @@ const syncSchema = async () => {
                         ['is_paid', 'BOOLEAN DEFAULT 0'],
                         ['payment_method', 'TEXT'],
                         ['notes', "TEXT DEFAULT ''"],
-                        ['bill_number', 'INTEGER']
+                        ['bill_number', 'INTEGER'],
+                        ['is_printed', 'BOOLEAN DEFAULT 0']
                     ],
                     order_items: [
                         ['order_id', 'INTEGER'],
@@ -815,13 +818,7 @@ const syncSchema = async () => {
 
                         const dailyCounters = {};
                         for (const eb of existingBills) {
-                            let dateKey = 'unknown';
-                            if (eb.created_at) {
-                                const d = new Date(eb.created_at);
-                                if (!isNaN(d.getTime())) {
-                                    dateKey = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-                                }
-                            }
+                            const dateKey = getBusinessDateString(eb.created_at) || 'unknown';
                             const groupKey = `${eb.hotel_id}_${dateKey}`;
                             if (!dailyCounters[groupKey] || eb.bill_number > dailyCounters[groupKey]) {
                                 dailyCounters[groupKey] = eb.bill_number;
@@ -830,13 +827,7 @@ const syncSchema = async () => {
 
                         const updateBillNumStmt = db.sqliteDb.prepare("UPDATE bills SET bill_number = ? WHERE id = ?");
                         for (const b of unnumberedBills) {
-                            let dateKey = 'unknown';
-                            if (b.created_at) {
-                                const d = new Date(b.created_at);
-                                if (!isNaN(d.getTime())) {
-                                    dateKey = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-                                }
-                            }
+                            const dateKey = getBusinessDateString(b.created_at) || 'unknown';
                             const groupKey = `${b.hotel_id}_${dateKey}`;
                             dailyCounters[groupKey] = (dailyCounters[groupKey] || 0) + 1;
                             updateBillNumStmt.run(dailyCounters[groupKey], b.id);

@@ -8,6 +8,7 @@ const express = require('express');
 const db = require('../db/db');
 const auth = require('../middleware/auth');
 const bcrypt = require('bcryptjs');
+const { businessDateSql } = require('../utils/businessDay');
 const router = express.Router();
 
 // Get hotel profile
@@ -717,7 +718,7 @@ router.delete('/clear-test-data', auth, async (req, res) => {
       LEFT JOIN tables t ON o.table_id = t.id
       LEFT JOIN rooms r ON o.room_id = r.id
       LEFT JOIN bills b ON b.order_id = o.id
-      WHERE (date(o.created_at) = $1 OR date(b.created_at) = $1)
+      WHERE (${businessDateSql('o.created_at')} = date($1) OR ${businessDateSql('b.created_at')} = date($1))
         AND (t.hotel_id = $2 OR r.hotel_id = $2)
     `, [targetDate, req.user.hotel_id]);
 
@@ -731,19 +732,18 @@ router.delete('/clear-test-data', auth, async (req, res) => {
     }
 
     // Clear Cancelled Orders
-    await db.query(`DELETE FROM cancelled_orders WHERE date(created_at) = $1 AND hotel_id = $2`, [targetDate, req.user.hotel_id]);
+    await db.query(`DELETE FROM cancelled_orders WHERE ${businessDateSql('created_at')} = date($1) AND hotel_id = $2`, [targetDate, req.user.hotel_id]);
 
-    // Clear Expenses (expense_date is an ISO UTC string, so it needs 'localtime' to match local days)
-    await db.query(`DELETE FROM expenses WHERE date(expense_date, 'localtime') = $1 AND hotel_id = $2`, [targetDate, req.user.hotel_id]);
+    // Clear Expenses
+    await db.query(`DELETE FROM expenses WHERE ${businessDateSql('expense_date')} = date($1) AND hotel_id = $2`, [targetDate, req.user.hotel_id]);
 
-    // Clear Credits (created_at is already stored as local time string by SQLite)
-    await db.query(`DELETE FROM credits WHERE date(created_at) = $1 AND hotel_id = $2`, [targetDate, req.user.hotel_id]);
-    await db.query(`DELETE FROM credit_payments WHERE date(created_at) = $1 AND hotel_id = $2`, [targetDate, req.user.hotel_id]);
+    // Clear Credits
+    await db.query(`DELETE FROM credits WHERE ${businessDateSql('created_at')} = date($1) AND hotel_id = $2`, [targetDate, req.user.hotel_id]);
+    await db.query(`DELETE FROM credit_payments WHERE ${businessDateSql('created_at')} = date($1) AND hotel_id = $2`, [targetDate, req.user.hotel_id]);
     
-    // Clear Inventory transactions (invoice_date is ISO UTC string)
-    await db.query(`DELETE FROM purchase_entries WHERE date(invoice_date, 'localtime') = $1 AND hotel_id = $2`, [targetDate, req.user.hotel_id]);
-    // stock_transactions created_at is local time string
-    await db.query(`DELETE FROM stock_transactions WHERE date(created_at) = $1 AND hotel_id = $2`, [targetDate, req.user.hotel_id]);
+    // Clear Inventory transactions
+    await db.query(`DELETE FROM purchase_entries WHERE ${businessDateSql('invoice_date')} = date($1) AND hotel_id = $2`, [targetDate, req.user.hotel_id]);
+    await db.query(`DELETE FROM stock_transactions WHERE ${businessDateSql('created_at')} = date($1) AND hotel_id = $2`, [targetDate, req.user.hotel_id]);
 
     await db.query('COMMIT');
     res.json({ message: 'Test data cleared successfully for ' + targetDate });

@@ -206,6 +206,9 @@ const Dashboard = () => {
       fetchTables(true);
     });
 
+    const handleLocalRefresh = () => fetchTables(true);
+    window.addEventListener('bestbill-table-refresh', handleLocalRefresh);
+
     // 3-second auto-refresh interval as a bulletproof safety net across mobile devices
     const pollInterval = setInterval(() => {
       fetchTables(true);
@@ -213,6 +216,7 @@ const Dashboard = () => {
 
     return () => {
       socket.disconnect();
+      window.removeEventListener('bestbill-table-refresh', handleLocalRefresh);
       clearInterval(pollInterval);
     };
   }, [user]);
@@ -1312,6 +1316,18 @@ const TableCard = React.memo(({ table, isOwner, isSmall, onOpen, onEdit, onDelet
   const isCounter = String(table.table_number || '').toLowerCase().includes('parcel') || 
                     String(table.table_number || '').toLowerCase().includes('token') ||
                     String(table.table_number || '').toLowerCase().includes('online');
+  const isOccupied = Boolean(table.active_order_id);
+  const isPendingPayment = Boolean(table.active_order_id && table.is_pending_payment);
+
+  const statusColor = !isOccupied ? '#10b981' : (isPendingPayment ? '#f97316' : '#f43f5e');
+  const borderStyle = !isOccupied
+    ? '2px solid rgba(16, 185, 129, 0.2)'
+    : (isPendingPayment ? '2px solid #f97316' : '2px solid rgba(244, 63, 94, 0.2)');
+  const statusLabel = !isOccupied ? 'AVAILABLE' : (isPendingPayment ? 'Pending Payment' : 'OCCUPIED');
+  const subStatusLabel = !isOccupied ? 'Ready to serve' : (isPendingPayment ? 'Bill Printed' : 'Ongoing Order');
+  const glowColor = !isOccupied
+    ? 'rgba(16, 185, 129, 0.05)'
+    : (isPendingPayment ? 'rgba(249, 115, 22, 0.08)' : 'rgba(244, 63, 94, 0.05)');
 
   return (
     <div
@@ -1325,7 +1341,7 @@ const TableCard = React.memo(({ table, isOwner, isSmall, onOpen, onEdit, onDelet
         position: 'relative',
         overflow: 'hidden',
         transition: 'all 0.3s cubic-bezier(0.4, 0, 0.2, 1)',
-        border: table.active_order_id ? '2px solid rgba(244, 63, 94, 0.2)' : '2px solid rgba(16, 185, 129, 0.2)',
+        border: borderStyle,
         boxShadow: '0 4px 6px -1px rgba(0, 0, 0, 0.1)',
         display: 'flex',
         flexDirection: 'column',
@@ -1382,8 +1398,8 @@ const TableCard = React.memo(({ table, isOwner, isSmall, onOpen, onEdit, onDelet
              width: isSmall ? '8px' : '12px',
              height: isSmall ? '8px' : '12px',
              borderRadius: '50%',
-             backgroundColor: table.active_order_id ? '#f43f5e' : '#10b981',
-             boxShadow: table.active_order_id ? `0 0 ${isSmall ? 6 : 12}px #f43f5e` : `0 0 ${isSmall ? 6 : 12}px #10b981`
+             backgroundColor: statusColor,
+             boxShadow: `0 0 ${isSmall ? 6 : 12}px ${statusColor}`
            }}></div>
         </div>
       </div>
@@ -1403,20 +1419,20 @@ const TableCard = React.memo(({ table, isOwner, isSmall, onOpen, onEdit, onDelet
         <span style={{
           fontSize: isSmall ? '9px' : '12px',
           fontWeight: 800,
-          color: table.active_order_id ? '#f43f5e' : '#10b981',
+          color: statusColor,
           textTransform: 'uppercase',
           letterSpacing: '0.05em',
           marginTop: isSmall ? '2px' : '0'
         }}>
-          {table.active_order_id ? 'OCCUPIED' : 'AVAILABLE'}
+          {statusLabel}
         </span>
       </div>
 
       <div style={{ marginTop: isSmall ? '2px' : '4px', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-         {table.active_order_id ? (
-            <span style={{ fontSize: isSmall ? '9px' : '11px', color: 'var(--text-secondary)', fontWeight: 700, fontStyle: 'italic' }}>Ongoing Order</span>
+         {isOccupied ? (
+            <span style={{ fontSize: isSmall ? '9px' : '11px', color: isPendingPayment ? '#fb923c' : 'var(--text-secondary)', fontWeight: 700, fontStyle: 'italic' }}>{subStatusLabel}</span>
          ) : (
-            <span style={{ fontSize: isSmall ? '9px' : '11px', color: 'var(--text-muted)', fontWeight: 700 }}>Ready to serve</span>
+            <span style={{ fontSize: isSmall ? '9px' : '11px', color: 'var(--text-muted)', fontWeight: 700 }}>{subStatusLabel}</span>
          )}
          <div style={{ padding: isSmall ? '4px' : '8px', borderRadius: isSmall ? '8px' : '12px', backgroundColor: 'rgba(255, 255, 255, 0.03)', display: 'flex', alignItems: 'center' }}>
             <PlusCircle size={isSmall ? 13 : 18} style={{ color: 'var(--text-muted)' }} />
@@ -1430,7 +1446,7 @@ const TableCard = React.memo(({ table, isOwner, isSmall, onOpen, onEdit, onDelet
         width: isSmall ? '50px' : '100px',
         height: isSmall ? '50px' : '100px',
         borderRadius: '50%',
-        backgroundColor: table.active_order_id ? 'rgba(244, 63, 94, 0.05)' : 'rgba(16, 185, 129, 0.05)',
+        backgroundColor: glowColor,
         filter: 'blur(20px)'
       }}></div>
     </div>

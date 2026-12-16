@@ -4,20 +4,16 @@ const fs = require('fs');
 const path = require('path');
 const db = require('../db/db');
 const configManager = require('../config/configManager');
+const { getBusinessDateString, addBusinessDays, businessDateSql } = require('../utils/businessDay');
 
-// Helper to format Date into local YYYY-MM-DD
-function getLocalDateString(date) {
-  const year = date.getFullYear();
-  const month = String(date.getMonth() + 1).padStart(2, '0');
-  const day = String(date.getDate()).padStart(2, '0');
-  return `${year}-${month}-${day}`;
+// Helper to format Date into business YYYY-MM-DD (2:00 AM reset)
+function getLocalDateString(date = new Date()) {
+  return getBusinessDateString(date);
 }
 
 // Helper to subtract days and format as YYYY-MM-DD
 function datetimeSubDays(dateStr, days) {
-  const d = new Date(dateStr);
-  d.setDate(d.getDate() - days);
-  return getLocalDateString(d);
+  return addBusinessDays(dateStr, -days);
 }
 
 // Get the date range for report based on frequency
@@ -53,7 +49,7 @@ async function getReportData(startDate, endDate) {
        COALESCE(SUM(CASE WHEN LOWER(payment_method) IN ('upi', 'online', 'card') THEN final_amount WHEN LOWER(payment_method) = 'partial' THEN COALESCE(online_amount, 0) ELSE 0 END), 0) as online_collection,
        COUNT(*) as total_orders
      FROM bills
-     WHERE date(created_at) >= date($1) AND date(created_at) <= date($2)`,
+     WHERE ${businessDateSql('created_at')} >= date($1) AND ${businessDateSql('created_at')} <= date($2)`,
     [startDate, endDate]
   );
   const rev = revRes.rows[0] || { total_revenue: 0, cash_collection: 0, online_collection: 0, total_orders: 0 };
@@ -66,7 +62,7 @@ async function getReportData(startDate, endDate) {
      FROM bills b
      JOIN orders o ON b.order_id = o.id
      LEFT JOIN tables t ON o.table_id = t.id
-     WHERE date(b.created_at) >= date($1) AND date(b.created_at) <= date($2)`,
+     WHERE ${businessDateSql('b.created_at')} >= date($1) AND ${businessDateSql('b.created_at')} <= date($2)`,
     [startDate, endDate]
   );
   const salesType = salesTypeRes.rows[0] || { dine_in_sales: 0, parcel_sales: 0 };
@@ -78,7 +74,7 @@ async function getReportData(startDate, endDate) {
        COUNT(*) as tx_count, 
        COALESCE(SUM(final_amount), 0) as total_amount
      FROM bills
-     WHERE date(created_at) >= date($1) AND date(created_at) <= date($2)
+     WHERE ${businessDateSql('created_at')} >= date($1) AND ${businessDateSql('created_at')} <= date($2)
      GROUP BY payment_method`,
     [startDate, endDate]
   );
@@ -94,7 +90,7 @@ async function getReportData(startDate, endDate) {
      LEFT JOIN menu_items mi ON oi.menu_item_id = mi.id
      JOIN orders o ON oi.order_id = o.id
      JOIN bills b ON b.order_id = o.id
-     WHERE date(b.created_at) >= date($1) AND date(b.created_at) <= date($2) AND oi.quantity > 0
+     WHERE ${businessDateSql('b.created_at')} >= date($1) AND ${businessDateSql('b.created_at')} <= date($2) AND oi.quantity > 0
      GROUP BY COALESCE(oi.custom_name, mi.name, 'Other')
      ORDER BY qty DESC`,
     [startDate, endDate]
@@ -493,23 +489,17 @@ async function checkAndSendReports() {
 
     // First time launch: initialize last sent as yesterday so we don't trigger years of archives
     if (!lastSent) {
-      const yesterday = new Date();
-      yesterday.setDate(yesterday.getDate() - 1);
-      lastSent = getLocalDateString(yesterday);
+      lastSent = addBusinessDays(todayStr, -1);
       config.lastEmailReportDate = lastSent;
       configManager.saveConfig(config);
       console.log(`[EMAIL REPORT] Initializing lastEmailReportDate config to: ${lastSent}`);
     }
 
     // Set next date to check (lastSent + 1 day)
-    const nextDate = new Date(lastSent);
-    nextDate.setDate(nextDate.getDate() + 1);
-    const nextCheckStr = getLocalDateString(nextDate);
-
-    const today = new Date(todayStr);
+    const nextCheckStr = addBusinessDays(lastSent, 1);
 
     // Scenario A: Check date is in the past (Catch up)
-    if (nextDate < today) {
+    if (nextCheckStr < todayStr) {
       console.log(`[EMAIL REPORT] Missed report detected for date ${nextCheckStr}. Attempting to catch up...`);
       const success = await generateAndSendReportForDate(nextCheckStr, config.emailReportFrequency);
       if (success) {

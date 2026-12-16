@@ -5,6 +5,15 @@ import { Receipt, History, IndianRupee, Calendar, Search, Ban, CheckCircle, Phon
 import { QRCodeCanvas } from 'qrcode.react';
 import { useAuth } from '../context/AuthContext';
 import EditBillModal from '../components/EditBillModal';
+import {
+    parseAppDate,
+    getBusinessDateString,
+    getCurrentBusinessDateString,
+    getBusinessDateObj,
+    addBusinessDays,
+    getCurrentBusinessWeekRange,
+    formatDateOnly
+} from '../utils/businessDay';
 import pdfMake from 'pdfmake/build/pdfmake';
 import pdfFonts from 'pdfmake/build/vfs_fonts';
 
@@ -32,42 +41,18 @@ const BillingHistory = () => {
     const [allItems, setAllItems] = useState([]);
     const [paymentFilter, setPaymentFilter] = useState('ALL');
     const [dateFilter, setDateFilter] = useState('today'); // 'today', 'yesterday', 'specific', 'all'
-    const [specificDate, setSpecificDate] = useState(() => {
-        const d = new Date();
-        const year = d.getFullYear();
-        const month = String(d.getMonth() + 1).padStart(2, '0');
-        const day = String(d.getDate()).padStart(2, '0');
-        return `${year}-${month}-${day}`;
-    });
+    const [specificDate, setSpecificDate] = useState(() => getCurrentBusinessDateString());
 
-    const formatLocalDate = (d) => {
-        const dateObj = d instanceof Date ? d : new Date(d);
-        if (isNaN(dateObj.getTime())) return '';
-        const year = dateObj.getFullYear();
-        const month = String(dateObj.getMonth() + 1).padStart(2, '0');
-        const day = String(dateObj.getDate()).padStart(2, '0');
-        return `${year}-${month}-${day}`;
-    };
-
-    const getCurrentWeekRange = () => {
-        const now = new Date();
-        const dayOfWeek = now.getDay();
-        const diffToMonday = dayOfWeek === 0 ? -6 : 1 - dayOfWeek;
-        const monday = new Date(now.getFullYear(), now.getMonth(), now.getDate() + diffToMonday);
-        const sunday = new Date(monday.getFullYear(), monday.getMonth(), monday.getDate() + 6);
-        return {
-            start: formatLocalDate(monday),
-            end: formatLocalDate(sunday)
-        };
-    };
+    const formatLocalDate = (d) => formatDateOnly(d);
+    const getCurrentWeekRange = () => getCurrentBusinessWeekRange();
 
     const [activeView, setActiveView] = useState('history'); // 'history' or 'analytics'
     const [analyticsFilter, setAnalyticsFilter] = useState('Daily'); // 'Daily', 'Weekly', 'Monthly', 'Specific', 'Custom', 'Year'
-    const [selectedMonth, setSelectedMonth] = useState(new Date().getMonth().toString());
-    const [selectedYear, setSelectedYear] = useState(new Date().getFullYear().toString());
-    const [analyticsSpecificDate, setAnalyticsSpecificDate] = useState(() => formatLocalDate(new Date()));
-    const [startDate, setStartDate] = useState(() => formatLocalDate(new Date()));
-    const [endDate, setEndDate] = useState(() => formatLocalDate(new Date()));
+    const [selectedMonth, setSelectedMonth] = useState(() => (getBusinessDateObj() || new Date()).getMonth().toString());
+    const [selectedYear, setSelectedYear] = useState(() => (getBusinessDateObj() || new Date()).getFullYear().toString());
+    const [analyticsSpecificDate, setAnalyticsSpecificDate] = useState(() => getCurrentBusinessDateString());
+    const [startDate, setStartDate] = useState(() => getCurrentBusinessDateString());
+    const [endDate, setEndDate] = useState(() => getCurrentBusinessDateString());
     const [itemSortConfig, setItemSortConfig] = useState({ key: 'quantity', direction: 'desc' });
     const [itemSearchTerm, setItemSearchTerm] = useState('');
     const [analyticsPage, setAnalyticsPage] = useState(1);
@@ -241,34 +226,15 @@ const BillingHistory = () => {
         }
     };
 
-    const parseBillDate = (dateInput) => {
-        if (!dateInput) return null;
-        if (dateInput instanceof Date) return isNaN(dateInput.getTime()) ? null : dateInput;
-        const raw = String(dateInput).trim();
-        // SQLite CURRENT_TIMESTAMP in db.js is stored in localtime ("YYYY-MM-DD HH:MM:SS")
-        const normalized = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}(\.\d+)?$/.test(raw)
-            ? raw.replace(' ', 'T')
-            : raw;
-        const d = new Date(normalized);
-        return isNaN(d.getTime()) ? null : d;
-    };
+    const parseBillDate = (dateInput) => parseAppDate(dateInput);
 
-    // Helper to extract local date string YYYY-MM-DD
-    const getLocalDateString = (dateInput) => {
-        const d = parseBillDate(dateInput);
-        if (!d) return '';
-        const year = d.getFullYear();
-        const month = String(d.getMonth() + 1).padStart(2, '0');
-        const day = String(d.getDate()).padStart(2, '0');
-        return `${year}-${month}-${day}`;
-    };
+    // Helper to extract business date string YYYY-MM-DD (2:00 AM reset boundary)
+    const getLocalDateString = (dateInput) => getBusinessDateString(dateInput);
 
     // --- History View Logic ---
     const filteredBills = useMemo(() => {
-        const todayStr = getLocalDateString(new Date());
-        const yDate = new Date();
-        yDate.setDate(yDate.getDate() - 1);
-        const yesterdayStr = getLocalDateString(yDate);
+        const todayStr = getCurrentBusinessDateString();
+        const yesterdayStr = addBusinessDays(todayStr, -1);
 
         return bills.filter(b => {
             // Date Filter
@@ -317,22 +283,22 @@ const BillingHistory = () => {
 
         return bills.filter(b => {
             if (analyticsFilter === 'All') return true;
-            const billDate = parseBillDate(b.created_at);
-            const billLocalDateStr = getLocalDateString(b.created_at);
-            if (!billDate || !billLocalDateStr) return false;
+            const bizDate = getBusinessDateObj(b.created_at);
+            const billLocalDateStr = getBusinessDateString(b.created_at);
+            if (!bizDate || !billLocalDateStr) return false;
 
             if (analyticsFilter === 'Daily') {
                 return billLocalDateStr === todayStr;
             } else if (analyticsFilter === 'Weekly') {
                 return billLocalDateStr >= weekRange.start && billLocalDateStr <= weekRange.end;
             } else if (analyticsFilter === 'Monthly') {
-                return billDate.getMonth().toString() === selectedMonth && billDate.getFullYear().toString() === selectedYear;
+                return bizDate.getMonth().toString() === selectedMonth && bizDate.getFullYear().toString() === selectedYear;
             } else if (analyticsFilter === 'Specific') {
                 return billLocalDateStr === analyticsSpecificDate;
             } else if (analyticsFilter === 'Custom') {
                 return billLocalDateStr >= startDate && billLocalDateStr <= endDate;
             } else if (analyticsFilter === 'Year') {
-                return billDate.getFullYear().toString() === selectedYear;
+                return bizDate.getFullYear().toString() === selectedYear;
             }
             return false;
         });

@@ -22,6 +22,12 @@ import {
     FileText
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
+import {
+    getCurrentBusinessDateString,
+    getBusinessDateString,
+    getBusinessDateObj,
+    addBusinessDays
+} from '../utils/businessDay';
 
 const ExpenseManagement = () => {
     const { user } = useAuth();
@@ -31,8 +37,8 @@ const ExpenseManagement = () => {
     const [activeTab, setActiveTab] = useState('all');
 
     const [filter, setFilter] = useState('Today');
-    const [startDate, setStartDate] = useState(new Date().toISOString().split('T')[0]);
-    const [endDate, setEndDate] = useState(new Date().toISOString().split('T')[0]);
+    const [startDate, setStartDate] = useState(() => getCurrentBusinessDateString());
+    const [endDate, setEndDate] = useState(() => getCurrentBusinessDateString());
     
     const [currentPage, setCurrentPage] = useState(1);
     const [totalPages, setTotalPages] = useState(1);
@@ -68,7 +74,7 @@ const ExpenseManagement = () => {
         title: '',
         category: 'Groceries',
         amount: '',
-        expense_date: new Date().toISOString().split('T')[0],
+        expense_date: getCurrentBusinessDateString(),
         payment_method: 'Cash',
         description: '',
         vendor_id: '',
@@ -81,7 +87,7 @@ const ExpenseManagement = () => {
         staff_name: '',
         salary_month: new Date().toLocaleString('en-US', { month: 'long', year: 'numeric' }),
         amount: '',
-        expense_date: new Date().toISOString().split('T')[0],
+        expense_date: getCurrentBusinessDateString(),
         payment_method: 'Cash',
         description: ''
     });
@@ -110,27 +116,25 @@ const ExpenseManagement = () => {
                 const bRes = await api.get('/bills/history').catch(() => ({ data: [] }));
                 const bills = Array.isArray(bRes.data) ? bRes.data : [];
                 
+                const bizTodayStr = getCurrentBusinessDateString();
+                const bizTodayObj = getBusinessDateObj() || new Date();
+
                 const filteredBills = bills.filter(b => {
-                    const bDate = new Date(b.created_at);
-                    const bDateStr = `${bDate.getFullYear()}-${String(bDate.getMonth() + 1).padStart(2, '0')}-${String(bDate.getDate()).padStart(2, '0')}`;
+                    const bDateStr = getBusinessDateString(b.created_at);
+                    const bDate = getBusinessDateObj(b.created_at);
+                    if (!bDateStr || !bDate) return false;
 
                     if (filter === 'Today') {
-                        return bDate.toDateString() === new Date().toDateString();
+                        return bDateStr === bizTodayStr;
                     } else if (filter === 'Yesterday') {
-                        const yest = new Date();
-                        yest.setDate(yest.getDate() - 1);
-                        return bDate.toDateString() === yest.toDateString();
+                        return bDateStr === addBusinessDays(bizTodayStr, -1);
                     } else if (filter === 'Last 15 Days') {
-                        const ago15 = new Date();
-                        ago15.setDate(ago15.getDate() - 14);
-                        ago15.setHours(0, 0, 0, 0);
-                        return bDate >= ago15;
+                        const ago15Str = addBusinessDays(bizTodayStr, -14);
+                        return bDateStr >= ago15Str && bDateStr <= bizTodayStr;
                     } else if (filter === 'Current Month') {
-                        const now = new Date();
-                        return bDate.getMonth() === now.getMonth() && bDate.getFullYear() === now.getFullYear();
+                        return bDate.getMonth() === bizTodayObj.getMonth() && bDate.getFullYear() === bizTodayObj.getFullYear();
                     } else if (filter === 'Last Month') {
-                        const now = new Date();
-                        const lastM = new Date(now.getFullYear(), now.getMonth() - 1, 1);
+                        const lastM = new Date(bizTodayObj.getFullYear(), bizTodayObj.getMonth() - 1, 1);
                         return bDate.getMonth() === lastM.getMonth() && bDate.getFullYear() === lastM.getFullYear();
                     } else if (filter === 'Custom') {
                         return bDateStr >= startDate && bDateStr <= endDate;
@@ -255,7 +259,7 @@ const ExpenseManagement = () => {
                 title: '',
                 category: 'Groceries',
                 amount: '',
-                expense_date: new Date().toISOString().split('T')[0],
+                expense_date: getCurrentBusinessDateString(),
                 payment_method: 'Cash',
                 description: '',
                 vendor_id: '',
@@ -301,7 +305,7 @@ const ExpenseManagement = () => {
                 staff_name: '',
                 salary_month: new Date().toLocaleString('en-US', { month: 'long', year: 'numeric' }),
                 amount: '',
-                expense_date: new Date().toISOString().split('T')[0],
+                expense_date: getCurrentBusinessDateString(),
                 payment_method: 'Cash',
                 description: ''
             });

@@ -235,29 +235,6 @@ function formatKOT(data) {
     builder.text(mg + `DATE: ${dateStr}`);
   }
 
-  if (data.isCancelledKot) {
-    const cancelWarningMsg = '** ITEMS BELOW ARE CANCELLED. DO NOT PREPARE THEM IN THE KITCHEN. **';
-    if (isMarathi && !builder.isLargePrint) {
-      const warnBuf = renderTextLineToRaster(cancelWarningMsg, { ...paperOpt, align: 'center', bold: true, wrap: true });
-      if (warnBuf.length > 0) {
-        builder.alignCenter();
-        builder.bufferList.push(warnBuf);
-        builder.bufferList.push(Buffer.from([0x0A]));
-        builder.alignLeft();
-      } else {
-        builder.alignCenter().bold(true);
-        wrapTextByWords(cancelWarningMsg, LINE_WIDTH).forEach(line => builder.text(line));
-        builder.bold(false).alignLeft();
-      }
-    } else if (builder.isLargePrint) {
-      builder.alignCenter().bold(true).text(cancelWarningMsg).bold(false).alignLeft();
-    } else {
-      builder.alignCenter().bold(true);
-      wrapTextByWords(cancelWarningMsg, LINE_WIDTH).forEach(line => builder.text(line));
-      builder.bold(false).alignLeft();
-    }
-  }
-
   builder.line('-', LINE_WIDTH).setFontNormal();
 
   // Print items

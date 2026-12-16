@@ -515,8 +515,19 @@ router.post('/:id/print', auth, async (req, res) => {
       lang: printLangBill
     };
 
-    printService.emitPrintJob(req.user.hotel_id, payload);
-    res.json({ success: true, message: 'Print job emitted successfully' });
+    const printed = printService.emitPrintJob(req.user.hotel_id, payload);
+    if (!printed) {
+      return res.status(500).json({ message: 'Error spooling print job' });
+    }
+    if (!req.body?.isToken) {
+      try {
+        await db.query('UPDATE bills SET is_printed = true WHERE id = $1', [id]);
+      } catch (e) {
+        console.warn('[BILL PRINT] Could not mark is_printed:', e.message);
+      }
+      notifyUpdate(req.user.hotel_id, 'table-update');
+    }
+    res.json({ success: true, is_printed: !req.body?.isToken, message: 'Print job emitted successfully' });
   } catch (err) {
     console.error(err);
     res.status(500).json({ message: 'Error printing bill' });

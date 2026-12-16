@@ -49,6 +49,7 @@ const OrderModal = ({ table, onClose, initialMenu, allTables: passedTables, floo
   const [loading, setLoading] = useState(true);
   const [showBill, setShowBill] = useState(false);
   const [billData, setBillData] = useState(null);
+  const [activeBill, setActiveBill] = useState(null);
   const [customerPhone, setCustomerPhone] = useState('');
   const [selectedPaymentMethod, setSelectedPaymentMethod] = useState('cash');
   const [partialCashAmount, setPartialCashAmount] = useState('');
@@ -333,6 +334,26 @@ const OrderModal = ({ table, onClose, initialMenu, allTables: passedTables, floo
         }
         setOrderItems(orderRes.data.items || []);
         setCancelledItems(orderRes.data.cancelledItems || []);
+        if (orderRes.data.order?.guest_note) {
+          setKitchenNotes(orderRes.data.order.guest_note);
+        }
+        const ab = orderRes.data.activeBill;
+        setActiveBill(ab || null);
+        if (ab) {
+          if (ab.notes) setKitchenNotes(ab.notes);
+          if (ab.payment_method) setSelectedPaymentMethod(ab.payment_method);
+          if (ab.payment_method === 'partial') {
+            setPartialCashAmount(ab.cash_amount != null ? String(ab.cash_amount) : '');
+            setPartialOnlineAmount(ab.online_amount != null ? String(ab.online_amount) : '');
+          }
+          if (ab.discount_type === 'amount' && Number(ab.discount_amount || 0) > 0) {
+            setDiscountType('amount');
+            setDiscount(String(ab.discount_amount));
+          } else if (Number(ab.discount_percentage || 0) > 0) {
+            setDiscountType('percentage');
+            setDiscount(String(ab.discount_percentage));
+          }
+        }
         
         await fetchAllMenu();
         
@@ -628,6 +649,7 @@ const OrderModal = ({ table, onClose, initialMenu, allTables: passedTables, floo
         notes: kitchenNotes
       });
       setBillData(res.data);
+      setActiveBill(res.data);
       setShowBill(true);
       toast.success('Bill finalized!', {
         icon: '🧾',
@@ -706,11 +728,23 @@ const OrderModal = ({ table, onClose, initialMenu, allTables: passedTables, floo
         cash_amount: cashVal,
         online_amount: onlineVal
       });
+      setBillData(prev => prev ? { ...prev, is_printed: true } : prev);
+      setActiveBill(prev => prev ? { ...prev, is_printed: true } : prev);
+      window.dispatchEvent(new Event('bestbill-table-refresh'));
       toast.success('Sent to printer successfully!');
     } catch (err) {
       console.error('Print failed:', err);
       toast.error('Print failed');
     }
+  };
+
+  const handleBillModalCloseX = () => {
+    if (billData?.is_printed || billData?.is_paid) {
+      window.dispatchEvent(new Event('bestbill-table-refresh'));
+      onClose();
+      return;
+    }
+    rollbackBill();
   };
 
   const rollbackBill = async () => {
@@ -719,6 +753,8 @@ const OrderModal = ({ table, onClose, initialMenu, allTables: passedTables, floo
       await api.delete(`/tables/${table.id}/bill/${billData.id}`);
       setShowBill(false);
       setBillData(null);
+      setActiveBill(null);
+      window.dispatchEvent(new Event('bestbill-table-refresh'));
       toast.success('Bill cancelled. Returning to order.');
     } catch (err) {
       toast.error('Rollback failed');
@@ -944,7 +980,7 @@ const OrderModal = ({ table, onClose, initialMenu, allTables: passedTables, floo
         {/* Header */}
         <div className="order-modal-header" style={{ padding: '24px 32px', borderBottom: '1px solid var(--border-rgba-05)', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: '24px' }}>
-            <div style={{ minWidth: '64px', padding: '0 12px', height: '64px', backgroundColor: table.active_order_id ? '#f43f5e' : '#10b981', borderRadius: '20px', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#ffffff', fontWeight: 900, fontSize: String(table.table_number || '').length > 6 ? '16px' : '28px', whiteSpace: 'nowrap', flexShrink: 0 }}>
+            <div style={{ minWidth: '64px', padding: '0 12px', height: '64px', backgroundColor: (activeBill?.is_printed && !activeBill?.is_paid) || table.is_pending_payment ? '#f97316' : (table.active_order_id ? '#f43f5e' : '#10b981'), borderRadius: '20px', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#ffffff', fontWeight: 900, fontSize: String(table.table_number || '').length > 6 ? '16px' : '28px', whiteSpace: 'nowrap', flexShrink: 0 }}>
               {String(table.table_number || '').toLowerCase().includes('parcel') 
                 ? 'PC' 
                 : String(table.table_number || '').toLowerCase().includes('token') 
@@ -971,6 +1007,11 @@ const OrderModal = ({ table, onClose, initialMenu, allTables: passedTables, floo
                    <span style={{ fontSize: '11px', fontWeight: 800, color: '#38bdf8', backgroundColor: 'rgba(56, 189, 248, 0.1)', padding: '2px 8px', borderRadius: '6px' }}>
                      {table.floor ? `${table.floor} • ` : ''}Menu {targetMenuNumber}
                    </span>
+                 )}
+                 {((activeBill?.is_printed && !activeBill?.is_paid) || table.is_pending_payment) && (
+                    <span style={{ fontSize: '10px', fontWeight: 900, color: '#ea580c', backgroundColor: 'rgba(249, 115, 22, 0.14)', border: '1px solid rgba(249, 115, 22, 0.4)', padding: '2px 8px', borderRadius: '6px', textTransform: 'uppercase' }}>
+                      Pending Payment
+                    </span>
                  )}
                  {table.active_order_id && !showBill && (
                     <button onClick={() => setSwapModalOpen(true)} style={{ backgroundColor: 'rgba(14, 165, 233, 0.1)', border: '1px solid #0ea5e9', color: '#0ea5e9', padding: '2px 8px', borderRadius: '6px', fontSize: '10px', fontWeight: 900, cursor: 'pointer' }}>SWAP TABLE</button>
@@ -1755,8 +1796,8 @@ const OrderModal = ({ table, onClose, initialMenu, allTables: passedTables, floo
                               </label>
                               <button
                                 type="button"
-                                onClick={rollbackBill}
-                                title="Modify Invoice / Cancel Bill"
+                                onClick={handleBillModalCloseX}
+                                title={billData?.is_printed ? 'Close & Keep Pending Payment' : 'Modify Invoice / Cancel Bill'}
                                 style={{
                                   width: '28px',
                                   height: '28px',
@@ -2326,6 +2367,18 @@ const OrderModal = ({ table, onClose, initialMenu, allTables: passedTables, floo
                     {selectedPaymentMethod !== 'credit' && !billData.is_paid && (
                       <button onClick={settleWithoutPrint} style={{ width: '100%', padding: '14px 12px', borderRadius: '12px', backgroundColor: '#10b981', color: 'white', border: 'none', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px', fontWeight: '900', fontSize: '14px', boxShadow: '0 4px 14px rgba(16, 185, 129, 0.28)', whiteSpace: 'nowrap' }}>
                          <CheckCircle size={18} /> Payment Received
+                      </button>
+                    )}
+                    {billData.is_printed && !billData.is_paid && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          window.dispatchEvent(new Event('bestbill-table-refresh'));
+                          onClose();
+                        }}
+                        style={{ width: '100%', padding: '11px 12px', borderRadius: '12px', backgroundColor: 'rgba(249, 115, 22, 0.14)', color: '#ea580c', border: '1.5px solid #f97316', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px', fontWeight: '800', fontSize: '12px', whiteSpace: 'nowrap' }}
+                      >
+                         Back to Tables (Pending Payment)
                       </button>
                     )}
                   </div>

@@ -2,29 +2,37 @@ const express = require('express');
 const db = require('../db/db');
 const auth = require('../middleware/auth');
 const inventoryRepository = require('../repositories/inventoryRepository');
+const {
+    businessDateSql,
+    currentBusinessDateSql,
+    businessMonthSql,
+    currentBusinessMonthSql
+} = require('../utils/businessDay');
 const router = express.Router();
 
-// Helper to build date SQL conditions
-function getDateFilterClause(filter, startDate, endDate, params) {
+// Helper to build date SQL conditions (2:00 AM business-day cutoff)
+function getDateFilterClause(filter, startDate, endDate, params, col = 'expense_date') {
+    const bizDate = businessDateSql(col);
+    const bizMonth = businessMonthSql(col);
     if (filter === 'Today') {
-        return `date(expense_date, 'localtime') = date('now', 'localtime')`;
+        return `${bizDate} = ${currentBusinessDateSql(0)}`;
     } else if (filter === 'Yesterday') {
-        return `date(expense_date, 'localtime') = date('now', '-1 day', 'localtime')`;
+        return `${bizDate} = ${currentBusinessDateSql(-1)}`;
     } else if (filter === 'Last 15 Days') {
-        return `date(expense_date, 'localtime') >= date('now', '-14 days', 'localtime') AND date(expense_date, 'localtime') <= date('now', 'localtime')`;
+        return `${bizDate} >= ${currentBusinessDateSql(-14)} AND ${bizDate} <= ${currentBusinessDateSql(0)}`;
     } else if (filter === 'Current Month') {
-        return `strftime('%Y-%m', expense_date, 'localtime') = strftime('%Y-%m', 'now', 'localtime')`;
+        return `${bizMonth} = ${currentBusinessMonthSql(0)}`;
     } else if (filter === 'Last Month') {
-        return `strftime('%Y-%m', expense_date, 'localtime') = strftime('%Y-%m', 'now', 'start of month', '-1 month')`;
+        return `${bizMonth} = ${currentBusinessMonthSql(-1)}`;
     } else if (filter === 'Custom' && startDate && endDate) {
         params.push(startDate, endDate);
         const p1Index = params.length - 1;
         const p2Index = params.length;
-        return `date(expense_date, 'localtime') >= date($${p1Index}) AND date(expense_date, 'localtime') <= date($${p2Index})`;
+        return `${bizDate} >= date($${p1Index}) AND ${bizDate} <= date($${p2Index})`;
     } else if (filter === 'All Time') {
         return `1=1`;
     }
-    return `date(expense_date, 'localtime') = date('now', 'localtime')`;
+    return `${bizDate} = ${currentBusinessDateSql(0)}`;
 }
 
 // 1. Create a new expense (General, Vendor, or Staff Salary)
@@ -291,28 +299,15 @@ router.get('/revenue-summary', auth, async (req, res) => {
         const totalExpenses = parseFloat(expRes.rows[0]?.total_expenses || 0);
 
         const billParams = [req.user.hotel_id];
-        let billDateClause = `1=1`;
-        if (filter === 'Today') {
-            billDateClause = `date(created_at, 'localtime') = date('now', 'localtime')`;
-        } else if (filter === 'Yesterday') {
-            billDateClause = `date(created_at, 'localtime') = date('now', '-1 day', 'localtime')`;
-        } else if (filter === 'Last 15 Days') {
-            billDateClause = `date(created_at, 'localtime') >= date('now', '-14 days', 'localtime') AND date(created_at, 'localtime') <= date('now', 'localtime')`;
-        } else if (filter === 'Current Month') {
-            billDateClause = `strftime('%Y-%m', created_at, 'localtime') = strftime('%Y-%m', 'now', 'localtime')`;
-        } else if (filter === 'Last Month') {
-            billDateClause = `strftime('%Y-%m', created_at, 'localtime') = strftime('%Y-%m', 'now', 'start of month', '-1 month')`;
-        } else if (filter === 'Custom' && startDate && endDate) {
-            billParams.push(startDate, endDate);
-            billDateClause = `date(created_at, 'localtime') >= date($2) AND date(created_at, 'localtime') <= date($3)`;
-        } else if (filter === 'All Time') {
-            billDateClause = `1=1`;
-        } else {
-            billDateClause = `date(created_at, 'localtime') = date('now', 'localtime')`;
-        }
+        const billDateClause = getDateFilterClause(filter, startDate, endDate, billParams, 'b.created_at');
 
         const billRes = await db.query(
-            `SELECT COALESCE(SUM(final_amount), 0) as total_revenue FROM bills WHERE hotel_id = $1 AND COALESCE(is_cancelled, 0) = 0 AND ${billDateClause}`,
+            `SELECT COALESCE(SUM(b.final_amount), 0) as total_revenue
+             FROM bills b
+             JOIN orders o ON b.order_id = o.id
+             LEFT JOIN tables t ON o.table_id = t.id
+             LEFT JOIN rooms r ON o.room_id = r.id
+             WHERE (t.hotel_id = $1 OR r.hotel_id = $1) AND ${billDateClause}`,
             billParams
         );
         const totalRevenue = parseFloat(billRes.rows[0]?.total_revenue || 0);

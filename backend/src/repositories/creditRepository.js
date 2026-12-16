@@ -1,4 +1,5 @@
 const db = require('../db/db');
+const { businessDateSql, currentBusinessDateSql } = require('../utils/businessDay');
 
 class CreditRepository {
   async saveCreditTransaction(hotelId, data, client) {
@@ -246,14 +247,15 @@ class CreditRepository {
     }
 
     if (date_filter) {
+      const creditBizDate = businessDateSql('c.created_at');
       if (date_filter === 'today') {
-        queryStr += ` AND date(c.created_at) = date('now', 'localtime')`;
+        queryStr += ` AND ${creditBizDate} = ${currentBusinessDateSql(0)}`;
       } else if (date_filter === 'week') {
-        queryStr += ` AND date(c.created_at) >= date('now', '-7 days', 'localtime')`;
+        queryStr += ` AND ${creditBizDate} >= ${currentBusinessDateSql(-7)}`;
       } else if (date_filter === 'month') {
-        queryStr += ` AND date(c.created_at) >= date('now', 'start of month', 'localtime')`;
+        queryStr += ` AND ${creditBizDate} >= date('now', 'localtime', '-2 hours', 'start of month')`;
       } else if (date_filter === 'custom' && startDate && endDate) {
-        queryStr += ` AND date(c.created_at) >= date($${paramIndex++}) AND date(c.created_at) <= date($${paramIndex++})`;
+        queryStr += ` AND ${creditBizDate} >= date($${paramIndex++}) AND ${creditBizDate} <= date($${paramIndex++})`;
         params.push(startDate, endDate);
       }
     }

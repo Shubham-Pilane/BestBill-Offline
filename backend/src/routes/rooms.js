@@ -4,6 +4,7 @@ const auth = require('../middleware/auth');
 const router = express.Router();
 const { notifyUpdate } = require('../socket');
 const inventoryService = require('../services/inventoryService');
+const { getCurrentBusinessDate, businessDateSql } = require('../utils/businessDay');
 
 // Get all rooms for a hotel
 router.get('/', auth, async (req, res) => {
@@ -523,11 +524,10 @@ router.post('/:roomId/bill', auth, async (req, res) => {
           [subtotal, gst, cgst, sgst, roundOff, finalAmount, discount, existingBill.id]
         );
       } else {
-        // Calculate daily sequential bill number (1 to N) for this hotel and date
+        // Calculate daily sequential bill number (1 to N) for this hotel and business date (2 AM reset)
         let nextBillNumber = 1;
         try {
-          const now = new Date();
-          const localDate = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+          const businessDate = getCurrentBusinessDate();
           const numRes = await client.query(
             `SELECT COALESCE(MAX(b.bill_number), 0) + 1 AS next_bill_no
              FROM bills b
@@ -535,12 +535,8 @@ router.post('/:roomId/bill', auth, async (req, res) => {
              LEFT JOIN tables t ON o.table_id = t.id
              LEFT JOIN rooms r ON o.room_id = r.id
              WHERE (t.hotel_id = $1 OR r.hotel_id = $1)
-               AND (
-                 substr(b.created_at, 1, 10) = $2
-                 OR date(b.created_at) = date($2)
-                 OR date(b.created_at, 'localtime') = date($2)
-               )`,
-            [req.user.hotel_id, localDate]
+               AND ${businessDateSql('b.created_at')} = date($2)`,
+            [req.user.hotel_id, businessDate]
           );
           if (numRes.rows.length > 0 && numRes.rows[0].next_bill_no) {
             nextBillNumber = parseInt(numRes.rows[0].next_bill_no, 10);

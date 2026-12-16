@@ -1,4 +1,5 @@
 const db = require('../db/db');
+const { businessDateSql } = require('../utils/businessDay');
 
 class InventoryRepository {
   // --- INVENTORY CATEGORIES ---
@@ -276,11 +277,11 @@ class InventoryRepository {
       params.push(type);
     }
     if (startDate) {
-      queryStr += ` AND st.created_at >= $${paramIndex++}`;
+      queryStr += ` AND ${businessDateSql('st.created_at')} >= date($${paramIndex++})`;
       params.push(startDate);
     }
     if (endDate) {
-      queryStr += ` AND st.created_at <= $${paramIndex++}`;
+      queryStr += ` AND ${businessDateSql('st.created_at')} <= date($${paramIndex++})`;
       params.push(endDate);
     }
 

@@ -4,6 +4,7 @@ const auth = require('../middleware/auth');
 const router = express.Router();
 const { notifyUpdate } = require('../socket');
 const inventoryService = require('../services/inventoryService');
+const { getCurrentBusinessDate, businessDateSql } = require('../utils/businessDay');
 
 // Get section-to-menu assignments
 router.get('/section-menus', auth, async (req, res) => {
@@ -71,7 +72,13 @@ router.get('/', auth, async (req, res) => {
     let tables;
     try {
       tables = await db.query(
-        `SELECT t.*, COALESCE(sm.menu_number, 1) as menu_number, o.id as active_order_id 
+        `SELECT t.*, COALESCE(sm.menu_number, 1) as menu_number, o.id as active_order_id,
+                CASE WHEN EXISTS (
+                  SELECT 1 FROM bills b
+                  WHERE b.order_id = o.id
+                    AND (b.is_paid = 0 OR b.is_paid IS FALSE)
+                    AND (b.is_printed = 1 OR b.is_printed IS TRUE)
+                ) THEN 1 ELSE 0 END as is_pending_payment
          FROM tables t 
          LEFT JOIN section_menus sm ON sm.hotel_id = t.hotel_id AND sm.section_name = t.floor
          LEFT JOIN orders o ON o.table_id = t.id AND o.status = 'active'
@@ -81,7 +88,13 @@ router.get('/', auth, async (req, res) => {
       );
     } catch (joinErr) {
       tables = await db.query(
-        `SELECT t.*, 1 as menu_number, o.id as active_order_id 
+        `SELECT t.*, 1 as menu_number, o.id as active_order_id,
+                CASE WHEN EXISTS (
+                  SELECT 1 FROM bills b
+                  WHERE b.order_id = o.id
+                    AND (b.is_paid = 0 OR b.is_paid IS FALSE)
+                    AND (b.is_printed = 1 OR b.is_printed IS TRUE)
+                ) THEN 1 ELSE 0 END as is_pending_payment
          FROM tables t 
          LEFT JOIN orders o ON o.table_id = t.id AND o.status = 'active'
          WHERE t.hotel_id = $1 
@@ -212,12 +225,21 @@ router.get('/:tableId/order', auth, async (req, res) => {
       WHERE oi.order_id = $1 AND oi.quantity > 0
       ORDER BY COALESCE(oi.sequence, 0) ASC, oi.created_at ASC
     `;
-    const [itemsResult, cancelledItems] = await Promise.all([
+    const [itemsResult, cancelledItems, activeBillRes] = await Promise.all([
       db.query(itemsQuery, [order.id]),
-      getOrderCancelledItems(order.id)
+      getOrderCancelledItems(order.id),
+      db.query(
+        `SELECT * FROM bills WHERE order_id = $1 AND (is_paid = 0 OR is_paid IS FALSE) ORDER BY id DESC LIMIT 1`,
+        [order.id]
+      )
     ]);
     
-    res.json({ order, items: itemsResult.rows, cancelledItems });
+    res.json({
+      order,
+      items: itemsResult.rows,
+      cancelledItems,
+      activeBill: activeBillRes.rows[0] || null
+    });
   } catch (err) {
     console.error(err);
     res.status(500).json({ message: 'Server error fetching order' });
@@ -1177,11 +1199,10 @@ router.post('/:tableId/bill', auth, async (req, res) => {
         [subtotal, gst, cgst, sgst, roundOff, finalAmount, discountPct, discType, discountAmount, notes || '', existingBill.id]
       );
     } else {
-      // Calculate daily sequential bill number (1 to N) for this hotel and date
+      // Calculate daily sequential bill number (1 to N) for this hotel and business date (2 AM reset)
       let nextBillNumber = 1;
       try {
-        const now = new Date();
-        const localDate = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+        const businessDate = getCurrentBusinessDate();
         const numRes = await client.query(
           `SELECT COALESCE(MAX(b.bill_number), 0) + 1 AS next_bill_no
            FROM bills b
@@ -1189,12 +1210,8 @@ router.post('/:tableId/bill', auth, async (req, res) => {
            LEFT JOIN tables t ON o.table_id = t.id
            LEFT JOIN rooms r ON o.room_id = r.id
            WHERE (t.hotel_id = $1 OR r.hotel_id = $1)
-             AND (
-               substr(b.created_at, 1, 10) = $2
-               OR date(b.created_at) = date($2)
-               OR date(b.created_at, 'localtime') = date($2)
-             )`,
-          [req.user.hotel_id, localDate]
+             AND ${businessDateSql('b.created_at')} = date($2)`,
+          [req.user.hotel_id, businessDate]
         );
         if (numRes.rows.length > 0 && numRes.rows[0].next_bill_no) {
           nextBillNumber = parseInt(numRes.rows[0].next_bill_no, 10);

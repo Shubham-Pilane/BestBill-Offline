@@ -1,5 +1,6 @@
 const db = require('../db/db');
 const inventoryRepository = require('../repositories/inventoryRepository');
+const { businessDateSql, currentBusinessDateSql } = require('../utils/businessDay');
 
 class InventoryService {
   // --- UNIT CONVERSION UTILITIES ---
@@ -296,22 +297,22 @@ class InventoryService {
       [hotelId]
     );
 
-    // 4. Today's consumption (Sum of sales quantities in base units - value is negative in transactions)
+    // 4. Today's consumption (Sum of sales quantities in base units - 2 AM business-day cutoff)
     const consumptionRes = await db.query(
       `SELECT COALESCE(SUM(ABS(quantity)), 0) as total 
        FROM stock_transactions 
        WHERE hotel_id = $1 
          AND transaction_type = 'SALE' 
-         AND date(created_at, 'localtime') = date('now', 'localtime')`,
+         AND ${businessDateSql('created_at')} = ${currentBusinessDateSql(0)}`,
       [hotelId]
     );
 
-    // 5. Today's purchases
+    // 5. Today's purchases (2 AM business-day cutoff)
     const purchasesRes = await db.query(
       `SELECT COALESCE(SUM(total_amount), 0) as total 
        FROM purchase_entries 
        WHERE hotel_id = $1 
-         AND date(invoice_date) = date('now', 'localtime')`,
+         AND ${businessDateSql('invoice_date')} = ${currentBusinessDateSql(0)}`,
       [hotelId]
     );
 

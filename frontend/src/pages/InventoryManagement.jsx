@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { useAuth } from '../context/AuthContext';
 import api from '../services/api';
+import { getCurrentBusinessDateString, getBusinessDateObj, formatDateOnly } from '../utils/businessDay';
 import { toast } from 'react-hot-toast';
 import { 
   Boxes, 
@@ -108,21 +109,16 @@ const InventoryManagement = () => {
     const [transactions, setTransactions] = useState([]);
     const [txLoading, setTxLoading] = useState(false);
     const [txDateFilter, setTxDateFilter] = useState('Today'); // 'Today', 'CurrentMonth', 'LastMonth', 'ThisYear', 'Custom'
-    const [txCustomStart, setTxCustomStart] = useState(new Date().toISOString().split('T')[0]);
-    const [txCustomEnd, setTxCustomEnd] = useState(new Date().toISOString().split('T')[0]);
+    const [txCustomStart, setTxCustomStart] = useState(() => getCurrentBusinessDateString());
+    const [txCustomEnd, setTxCustomEnd] = useState(() => getCurrentBusinessDateString());
     const [txTypeFilter, setTxTypeFilter] = useState('ALL'); // 'ALL', 'SALE', 'PURCHASE', 'ADJUSTMENT', 'WASTAGE'
     const [txItemFilter, setTxItemFilter] = useState('ALL'); // 'ALL' or specific itemId
     const [txCurrentPage, setTxCurrentPage] = useState(1);
     const txPerPage = 15;
 
     const getDateRange = (option, customStart, customEnd) => {
-        const now = new Date();
-        const formatDate = (date) => {
-            const year = date.getFullYear();
-            const month = String(date.getMonth() + 1).padStart(2, '0');
-            const day = String(date.getDate()).padStart(2, '0');
-            return `${year}-${month}-${day}`;
-        };
+        const now = getBusinessDateObj() || new Date();
+        const formatDate = (date) => formatDateOnly(date);
 
         if (option === 'Today') {
             const todayStr = formatDate(now);
