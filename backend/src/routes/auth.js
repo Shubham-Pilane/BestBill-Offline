@@ -109,9 +109,14 @@ router.post('/register', upload.none(), async (req, res) => {
   }
 });
 
-// Login
+// Login (accepts either email or username/name for Captain App convenience)
 router.post('/login', async (req, res) => {
-  const { email, password } = req.body;
+  const { email, username, password } = req.body || {};
+  const identifier = String(username || email || '').trim();
+
+  if (!identifier || !password) {
+    return res.status(400).json({ message: 'Username and password are required' });
+  }
 
   try {
     const userResult = await db.query(
@@ -130,19 +135,26 @@ router.post('/login', async (req, res) => {
        FROM users u 
        LEFT JOIN hotels h ON u.hotel_id = h.id 
        LEFT JOIN hotels h2 ON h2.owner_id = u.id
-       WHERE u.email = $1`,
-      [email]
+       WHERE LOWER(u.email) = LOWER($1) OR LOWER(u.name) = LOWER($1)
+       ORDER BY CASE WHEN LOWER(u.email) = LOWER($1) THEN 0 ELSE 1 END, u.id ASC`,
+      [identifier]
     );
 
     if (userResult.rows.length === 0) {
       return res.status(400).json({ message: 'Invalid credentials' });
     }
 
-    const user = userResult.rows[0];
-    const isMatch = await bcrypt.compare(password, user.password);
+    let user = null;
+    for (const candidate of userResult.rows) {
+      const candidateMatch = await bcrypt.compare(password, candidate.password);
+      if (candidateMatch) {
+        user = candidate;
+        break;
+      }
+    }
 
-    if (!isMatch) {
-      console.log(`[AUTH] Password mismatch for ${email}`);
+    if (!user) {
+      console.log(`[AUTH] Password mismatch for ${identifier}`);
       return res.status(400).json({ message: 'Invalid credentials' });
     }
 
@@ -198,7 +210,7 @@ router.post('/login', async (req, res) => {
           const now = new Date();
 
           if (now > expirationDate) {
-            console.warn(`[TRIAL EXPIRED] Login blocked for ${email}. Hotel registered at ${hotelCreated.toISOString()} has exceeded 30 days trial.`);
+            console.warn(`[TRIAL EXPIRED] Login blocked for ${identifier}. Hotel registered at ${hotelCreated.toISOString()} has exceeded 30 days trial.`);
             return res.status(403).json({ 
               message: 'PLAN_EXPIRED',
               reason: 'Your 30-day offline free trial has expired. Please contact BestBill Solutions to renew or activate your license. Mobile: 9822401802',
@@ -207,7 +219,7 @@ router.post('/login', async (req, res) => {
             });
           }
         } else {
-          console.warn(`[SUBSCRIPTION EXPIRED] Login blocked for ${email}. Expiry date was ${details.expiresAt}`);
+          console.warn(`[SUBSCRIPTION EXPIRED] Login blocked for ${identifier}. Expiry date was ${details.expiresAt}`);
           return res.status(403).json({ 
             message: 'PLAN_EXPIRED',
             reason: `Your ${details.type} license key has expired. Please contact BestBill Solutions to renew your subscription. Mobile: 9822401802`,

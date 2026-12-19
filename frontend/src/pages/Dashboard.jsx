@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { io } from 'socket.io-client';
-import api from '../services/api';
+import api, { getServerOrigin } from '../services/api';
 import OrderModal from '../components/OrderModal';
 import ConfirmModal from '../components/ConfirmModal';
 import { toast } from 'react-hot-toast';
@@ -200,15 +200,7 @@ const Dashboard = () => {
     }
   };
 
-  const getSocketUrl = () => {
-    if (import.meta.env.VITE_API_URL && !import.meta.env.VITE_API_URL.startsWith('/')) {
-      return import.meta.env.VITE_API_URL.replace('/api', '');
-    }
-    const protocol = window.location.protocol;
-    const hostname = window.location.hostname;
-    const port = window.location.port ? `:${window.location.port}` : ':5000';
-    return `${protocol}//${hostname}${port}`;
-  };
+  const getSocketUrl = () => getServerOrigin();
 
   useEffect(() => {
     fetchTables();
@@ -218,28 +210,64 @@ const Dashboard = () => {
     }
 
     const socketUrl = getSocketUrl();
-    const socket = io(socketUrl, { 
+    const socket = io(socketUrl, {
+      auth: user?.hotel_id ? { hotelId: user.hotel_id } : undefined,
+      query: user?.hotel_id ? { hotelId: user.hotel_id } : undefined,
       transports: ['websocket', 'polling'],
       reconnection: true,
-      reconnectionDelay: 1000
+      reconnectionAttempts: Infinity,
+      reconnectionDelay: 1000,
+      reconnectionDelayMax: 5000,
+      timeout: 10000
     });
 
-    if (user?.hotel_id) {
-      socket.emit('register-hotel', { hotelId: user.hotel_id });
-    }
+    const joinHotelRoom = () => {
+      if (user?.hotel_id) {
+        socket.emit('register-hotel', { hotelId: user.hotel_id });
+      }
+    };
+
+    socket.on('connect', () => {
+      joinHotelRoom();
+      fetchTables(true);
+    });
+
+    socket.on('reconnect', () => {
+      joinHotelRoom();
+      fetchTables(true);
+    });
 
     socket.on('table-update', () => {
       fetchTables(true);
     });
 
+    const handleResume = () => {
+      if (document.visibilityState === 'visible') {
+        if (!socket.connected) socket.connect();
+        fetchTables(true);
+      }
+    };
+
+    const handleOnline = () => {
+      if (!socket.connected) socket.connect();
+      fetchTables(true);
+    };
+
     // 3-second auto-refresh interval as a bulletproof safety net across mobile devices
     const pollInterval = setInterval(() => {
-      fetchTables(true);
+      if (document.visibilityState === 'visible') {
+        fetchTables(true);
+      }
     }, 3000);
+
+    document.addEventListener('visibilitychange', handleResume);
+    window.addEventListener('online', handleOnline);
 
     return () => {
       socket.disconnect();
       clearInterval(pollInterval);
+      document.removeEventListener('visibilitychange', handleResume);
+      window.removeEventListener('online', handleOnline);
     };
   }, [user]);
 

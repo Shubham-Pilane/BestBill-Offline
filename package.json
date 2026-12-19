@@ -53,7 +53,8 @@
       "!backend/backups/**/*"
     ],
     "extraFiles": [
-      "Clear_Test_Data.bat"
+      "Clear_Test_Data.bat",
+      "Allow_Port_5000_Firewall.bat"
     ]
   },
   "devDependencies": {

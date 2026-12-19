@@ -13,8 +13,20 @@ ensureLicenseFileExists();
 const app = express();
 
 // Middleware
-app.use(cors());
-app.use(express.json());
+const corsOptions = {
+  origin: true,
+  methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
+  allowedHeaders: ['Content-Type', 'Authorization', 'x-delete-password', 'Cache-Control', 'Pragma'],
+  maxAge: 86400
+};
+app.use(cors(corsOptions));
+app.use(express.json({ limit: '10mb' }));
+app.use('/api', (req, res, next) => {
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+  res.setHeader('Pragma', 'no-cache');
+  res.setHeader('Expires', '0');
+  next();
+});
 app.use((req, res, next) => {
   const start = Date.now();
   res.on('finish', () => {
@@ -43,26 +55,44 @@ app.use('/api/cancel-orders', require('./routes/cancelOrders'));
 app.use('/api/cloud-sync', require('./routes/cloudSync'));
 
 app.get('/api/ping', (req, res) => {
-  res.json({ message: 'pong', timestamp: new Date().toISOString() });
+  res.json({
+    message: 'pong',
+    server: 'BestBill-POS',
+    port: Number(process.env.PORT || 8080),
+    timestamp: new Date().toISOString()
+  });
 });
 
 app.get('/api/health', (req, res) => {
-  res.json({ status: 'ok', message: 'BestBill API is running (Master Menu Update)' });
+  res.json({
+    status: 'ok',
+    server: 'BestBill-POS',
+    port: Number(process.env.PORT || 8080),
+    message: 'BestBill API is running',
+    timestamp: new Date().toISOString()
+  });
 });
 
 // Serve frontend dist static assets and fallback for guest network access
 const fs = require('fs');
 const distPath = path.join(__dirname, '../../frontend/dist');
-app.use(express.static(distPath));
+app.use(express.static(distPath, {
+  setHeaders: (res, filePath) => {
+    if (filePath.endsWith('index.html') || filePath.endsWith('sw.js') || filePath.endsWith('manifest.json')) {
+      res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+    }
+  }
+}));
 app.use((req, res, next) => {
   if (req.method !== 'GET') {
     return next();
   }
-  if (req.path.startsWith('/api') || req.path.startsWith('/uploads')) {
+  if (req.path.startsWith('/api') || req.path.startsWith('/uploads') || req.path.startsWith('/socket.io')) {
     return next();
   }
   const indexPath = path.join(distPath, 'index.html');
   if (fs.existsSync(indexPath)) {
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
     res.sendFile(indexPath);
   } else {
     res.status(404).send('Frontend not built. Please run npm run build.');
@@ -117,6 +147,10 @@ syncSchema().then(() => {
     });
 
     const server = http.createServer(app);
+    // Keep TCP connections alive longer than mobile HTTP client idle timeouts to prevent stale socket resets
+    server.keepAliveTimeout = 65000;
+    server.headersTimeout = 66000;
+    server.requestTimeout = 120000;
     initSocket(server);
 
     server.listen(PORT, '0.0.0.0', () => {

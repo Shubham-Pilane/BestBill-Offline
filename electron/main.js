@@ -110,33 +110,46 @@ app.on('window-all-closed', () => {
   }
 });
 
-// Expose LAN IP Retrieval via IPC
-ipcMain.handle('get-lan-ip', () => {
+// Prioritize physical LAN IPv4 addresses (192.168.x.x -> 10.x.x.x -> 172.16-31.x.x) and skip virtual adapters
+function getFilteredLanIps() {
   const interfaces = os.networkInterfaces();
-  const addresses = [];
-  for (const k in interfaces) {
-    for (const k2 in interfaces[k]) {
-      const address = interfaces[k][k2];
-      if (address.family === 'IPv4' && !address.internal) {
-        addresses.push(address.address);
+  const virtualPattern = /virtual|vmware|vbox|hyper-v|vethernet|wsl|docker|loopback|bluetooth|tailscale|zerotier|hamachi|vpn/i;
+  const preferred = [];
+  const fallback = [];
+
+  for (const [name, list] of Object.entries(interfaces)) {
+    if (!Array.isArray(list)) continue;
+    const isVirtual = virtualPattern.test(name);
+    for (const address of list) {
+      if (address.family !== 'IPv4' || address.internal) continue;
+      if (address.address.startsWith('169.254.')) continue; // Skip APIPA link-local
+      if (isVirtual) {
+        fallback.push(address.address);
+      } else {
+        preferred.push(address.address);
       }
     }
   }
-  return addresses[0] || '127.0.0.1';
+
+  const scoreIp = (ip) => {
+    if (ip.startsWith('192.168.')) return 0;
+    if (ip.startsWith('10.')) return 1;
+    if (/^172\.(1[6-9]|2\d|3[01])\./.test(ip)) return 2;
+    return 3;
+  };
+
+  preferred.sort((a, b) => scoreIp(a) - scoreIp(b));
+  fallback.sort((a, b) => scoreIp(a) - scoreIp(b));
+  return [...new Set([...preferred, ...fallback])];
+}
+
+// Expose LAN IP Retrieval via IPC
+ipcMain.handle('get-lan-ip', () => {
+  return getFilteredLanIps()[0] || '127.0.0.1';
 });
 
 ipcMain.handle('get-lan-ips', () => {
-  const interfaces = os.networkInterfaces();
-  const addresses = [];
-  for (const k in interfaces) {
-    for (const k2 in interfaces[k]) {
-      const address = interfaces[k][k2];
-      if (address.family === 'IPv4' && !address.internal) {
-        addresses.push(address.address);
-      }
-    }
-  }
-  return addresses;
+  return getFilteredLanIps();
 });
 
 // Expose Backup path for frontend display
