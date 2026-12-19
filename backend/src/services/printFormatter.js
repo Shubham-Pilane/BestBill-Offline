@@ -862,6 +862,26 @@ function formatBill(data) {
   }
   builder.line('-', LINE_WIDTH);
 
+  if (data.isCreditSettlement) {
+    const payNow = Number(data.settlementAmount || 0);
+    const totalPaidVal = Number(data.creditPaidAmount || payNow);
+    const remVal = Number(data.creditRemainingAmount || 0);
+    const payModeLabel = String(data.settlementPaymentMethod || data.paymentMethod || 'CASH').toUpperCase();
+    const CREDIT_VAL_LEN = 12;
+
+    builder.bold(true).text(mg + padText('CREDIT SETTLEMENT SUMMARY', LINE_WIDTH, 'center')).bold(false);
+    if (payNow > 0) {
+      builder.text(mg + padText(`Paid Now (${payModeLabel}):`, LINE_WIDTH - CREDIT_VAL_LEN, 'left') + padText(`Rs ${payNow.toFixed(2)}`, CREDIT_VAL_LEN, 'right'));
+    }
+    builder.text(mg + padText('Total Paid:', LINE_WIDTH - CREDIT_VAL_LEN, 'left') + padText(`Rs ${totalPaidVal.toFixed(2)}`, CREDIT_VAL_LEN, 'right'));
+    if (remVal > 0.005) {
+      builder.bold(true).text(mg + padText('Balance Remaining:', LINE_WIDTH - CREDIT_VAL_LEN, 'left') + padText(`Rs ${remVal.toFixed(2)}`, CREDIT_VAL_LEN, 'right')).bold(false);
+    } else {
+      builder.bold(true).text(mg + padText('STATUS: CREDIT SETTLED IN FULL', LINE_WIDTH, 'center')).bold(false);
+    }
+    builder.line('-', LINE_WIDTH);
+  }
+
   if (data.notes && String(data.notes).trim()) {
     const billNoteLines = wrapTextByWords('NOTE: ' + String(data.notes).trim(), LINE_WIDTH);
     billNoteLines.forEach(bnl => {
@@ -904,7 +924,10 @@ function formatBill(data) {
       builder.text(mg + padText('[Scan to Pay via UPI]', LINE_WIDTH, 'center'));
     }
     builder.alignCenter();
-    const upiLink = `upi://pay?pa=${data.upiId}&pn=${encodeURIComponent(hName)}&am=${Math.round(finalAmount)}&cu=INR`;
+    const qrAmount = (data.isCreditSettlement && Number(data.creditRemainingAmount || 0) > 0)
+      ? Number(data.creditRemainingAmount)
+      : finalAmount;
+    const upiLink = `upi://pay?pa=${data.upiId}&pn=${encodeURIComponent(hName)}&am=${Math.round(qrAmount)}&cu=INR`;
     const qrBuffer = getQRCodeBuffer(upiLink, is58mm);
     builder.bufferList.push(qrBuffer);
   }

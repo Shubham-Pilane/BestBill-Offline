@@ -1,6 +1,52 @@
 const db = require('../db/db');
 
+const round2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
+
 class CreditRepository {
+  async _syncFullyPaidBill(billId, creditId, fallbackMethod = 'cash') {
+    if (!billId) return;
+    const payRows = await db.query(
+      'SELECT amount_paid, payment_method FROM credit_payments WHERE credit_id = $1',
+      [creditId]
+    );
+    const billRes = await db.query('SELECT final_amount FROM bills WHERE id = $1', [billId]);
+    const finalAmt = round2(billRes.rows[0]?.final_amount || 0);
+
+    let cashTotal = 0;
+    let onlineTotal = 0;
+    for (const row of payRows.rows) {
+      const m = String(row.payment_method || '').toLowerCase();
+      const amt = Number(row.amount_paid || 0);
+      if (m === 'cash') {
+        cashTotal += amt;
+      } else {
+        onlineTotal += amt;
+      }
+    }
+    cashTotal = round2(cashTotal);
+    onlineTotal = round2(onlineTotal);
+
+    let resolvedMethod = String(fallbackMethod || 'cash').toLowerCase();
+    let cashAmount = 0;
+    let onlineAmount = 0;
+    if (cashTotal > 0.005 && onlineTotal > 0.005) {
+      resolvedMethod = 'partial';
+      cashAmount = cashTotal;
+      onlineAmount = round2(Math.max(0, finalAmt - cashTotal));
+    } else if (onlineTotal > 0.005) {
+      resolvedMethod = resolvedMethod === 'upi' ? 'upi' : 'online';
+      onlineAmount = finalAmt;
+    } else {
+      resolvedMethod = 'cash';
+      cashAmount = finalAmt;
+    }
+
+    await db.query(
+      'UPDATE bills SET is_paid = true, payment_method = $1, cash_amount = $2, online_amount = $3 WHERE id = $4',
+      [resolvedMethod, cashAmount, onlineAmount, billId]
+    );
+  }
+
   async saveCreditTransaction(hotelId, data, client) {
     const q = client || db;
     const { bill_id, party_type, vendor_id, customer_name, customer_phone, amount } = data;
@@ -66,7 +112,7 @@ class CreditRepository {
         SUM(c.amount - COALESCE(c.paid_amount, 0)) as remaining_balance,
         MAX(c.created_at) as last_transaction_date,
         CASE 
-          WHEN SUM(c.amount - COALESCE(c.paid_amount, 0)) <= 0 THEN 'settled'
+          WHEN ROUND(SUM(c.amount - COALESCE(c.paid_amount, 0)), 2) <= 0 THEN 'settled'
           WHEN SUM(COALESCE(c.paid_amount, 0)) > 0 THEN 'partial'
           ELSE 'pending'
         END as status
@@ -165,13 +211,13 @@ class CreditRepository {
       total_credit: parseFloat(totalCredit.toFixed(2)),
       total_paid: parseFloat(totalPaid.toFixed(2)),
       remaining_balance: remainingBalance,
-      status: remainingBalance <= 0 ? 'settled' : (totalPaid > 0 ? 'partial' : 'pending'),
+      status: remainingBalance <= 0.005 ? 'settled' : (totalPaid > 0 ? 'partial' : 'pending'),
       transactions
     };
   }
 
   async settleCustomerAccount(hotelId, phone, amountPaid, method = 'cash', notes = '') {
-    let remainingToPay = Number(amountPaid || 0);
+    let remainingToPay = round2(amountPaid);
     if (isNaN(remainingToPay) || remainingToPay <= 0) return { error: 'Invalid payment amount' };
 
     const openCreditsRes = await db.query(
@@ -181,20 +227,25 @@ class CreditRepository {
       [hotelId, phone]
     );
 
+    if (openCreditsRes.rows.length === 0) {
+      return { error: 'No pending credit balance found for this customer' };
+    }
+
     let totalApplied = 0;
 
     for (const c of openCreditsRes.rows) {
-      if (remainingToPay <= 0) break;
+      if (remainingToPay <= 0.005) break;
 
-      const creditAmt = Number(c.amount || 0);
-      const currPaid = Number(c.paid_amount || 0);
-      const creditRem = Math.max(0, creditAmt - currPaid);
+      const creditAmt = round2(c.amount);
+      const currPaid = round2(c.paid_amount);
+      const creditRem = round2(Math.max(0, creditAmt - currPaid));
 
-      if (creditRem <= 0) continue;
+      if (creditRem <= 0.005) continue;
 
-      const paymentForThisCredit = Math.min(remainingToPay, creditRem);
-      const newPaidAmount = currPaid + paymentForThisCredit;
-      const isFullyPaid = newPaidAmount >= creditAmt;
+      const paymentForThisCredit = round2(Math.min(remainingToPay, creditRem));
+      const rawNewPaid = round2(currPaid + paymentForThisCredit);
+      const isFullyPaid = rawNewPaid >= creditAmt - 0.005;
+      const newPaidAmount = isFullyPaid ? creditAmt : rawNewPaid;
       const newStatus = isFullyPaid ? 'settled' : 'partial';
 
       await db.query(
@@ -209,14 +260,28 @@ class CreditRepository {
       );
 
       if (isFullyPaid && c.bill_id) {
-        await db.query('UPDATE bills SET is_paid = true, payment_method = $1 WHERE id = $2', [method, c.bill_id]);
+        await this._syncFullyPaidBill(c.bill_id, c.id, method);
       }
 
-      remainingToPay -= paymentForThisCredit;
-      totalApplied += paymentForThisCredit;
+      remainingToPay = round2(remainingToPay - paymentForThisCredit);
+      totalApplied = round2(totalApplied + paymentForThisCredit);
     }
 
-    return { success: true, amount_applied: totalApplied, remaining_to_pay: remainingToPay };
+    const balRes = await db.query(
+      `SELECT COALESCE(SUM(amount - COALESCE(paid_amount, 0)), 0) as rem
+       FROM credits
+       WHERE hotel_id = $1 AND customer_phone = $2 AND party_type = 'customer' AND status != 'settled'`,
+      [hotelId, phone]
+    );
+    const remainingBalance = Math.max(0, round2(balRes.rows[0]?.rem || 0));
+
+    return {
+      success: true,
+      amount_applied: totalApplied,
+      remaining_to_pay: remainingToPay,
+      remaining_balance: remainingBalance,
+      status: remainingBalance <= 0.005 ? 'settled' : 'partial'
+    };
   }
 
   async getCreditsList(hotelId, filters = {}) {
@@ -351,18 +416,28 @@ class CreditRepository {
     if (creditRes.rows.length === 0) return null;
 
     const credit = creditRes.rows[0];
-    const creditAmt = Number(credit.amount || 0);
-    const currPaid = Number(credit.paid_amount || 0);
-    const creditRem = Math.max(0, creditAmt - currPaid);
+    const creditAmt = round2(credit.amount);
+    const currPaid = round2(credit.paid_amount);
+    const creditRem = round2(Math.max(0, creditAmt - currPaid));
 
-    const payVal = (amountPaid !== undefined && amountPaid !== null && !isNaN(Number(amountPaid))) 
-      ? Math.min(Number(amountPaid), creditRem)
+    if (creditRem <= 0.005) return { error: 'Credit is already fully settled' };
+
+    if (amountPaid !== undefined && amountPaid !== null && amountPaid !== '') {
+      const numericPaid = Number(amountPaid);
+      if (isNaN(numericPaid) || numericPaid <= 0) {
+        return { error: 'Invalid payment amount' };
+      }
+    }
+
+    const payVal = (amountPaid !== undefined && amountPaid !== null && amountPaid !== '')
+      ? round2(Math.min(Number(amountPaid), creditRem))
       : creditRem;
 
-    if (payVal <= 0) return { error: 'Credit is already fully settled' };
+    if (payVal <= 0) return { error: 'Invalid payment amount' };
 
-    const newPaidAmount = currPaid + payVal;
-    const isFullyPaid = newPaidAmount >= creditAmt;
+    const rawNewPaid = round2(currPaid + payVal);
+    const isFullyPaid = rawNewPaid >= creditAmt - 0.005;
+    const newPaidAmount = isFullyPaid ? creditAmt : rawNewPaid;
     const newStatus = isFullyPaid ? 'settled' : 'partial';
 
     await db.query(
@@ -379,10 +454,16 @@ class CreditRepository {
     );
 
     if (isFullyPaid && credit.bill_id) {
-      await db.query('UPDATE bills SET is_paid = true, payment_method = $1 WHERE id = $2', [paymentMethod, credit.bill_id]);
+      await this._syncFullyPaidBill(credit.bill_id, credit.id, paymentMethod);
     }
 
-    return updatedRes.rows[0];
+    const updatedRow = updatedRes.rows[0];
+    return {
+      ...updatedRow,
+      amount: creditAmt,
+      paid_amount: newPaidAmount,
+      remaining_amount: round2(Math.max(0, creditAmt - newPaidAmount))
+    };
   }
 }
 

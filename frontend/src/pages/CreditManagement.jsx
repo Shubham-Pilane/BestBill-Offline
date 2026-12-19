@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import api from '../services/api';
 import { toast } from 'react-hot-toast';
 import { 
@@ -75,11 +75,13 @@ const CreditManagement = () => {
 
   // Partial Settlement Modal state
   const [showSettleModal, setShowSettleModal] = useState(false);
-  const [settleTarget, setSettleTarget] = useState(null); // { type: 'customer'|'transaction', phone?, id?, maxAmount: number, name: string }
+  const [settleTarget, setSettleTarget] = useState(null); // { type: 'customer'|'transaction', phone?, id?, maxAmount: number, totalAmount?: number, paidAmount?: number, name: string }
+  const [settlementMode, setSettlementMode] = useState('full'); // 'full' | 'partial'
   const [settleAmount, setSettleAmount] = useState('');
   const [settlePaymentMethod, setSettlePaymentMethod] = useState('cash');
   const [settleNotes, setSettleNotes] = useState('');
   const [submittingSettle, setSubmittingSettle] = useState(false);
+  const partialAmountInputRef = useRef(null);
 
   // Fetch Dashboard Summary
   const fetchSummary = async () => {
@@ -184,48 +186,76 @@ const CreditManagement = () => {
   };
 
   // Open Partial Settlement Modal for Customer Account
-  const openCustomerSettleModal = (customer) => {
+  const openCustomerSettleModal = (customer, defaultMode = 'full') => {
     const rem = parseFloat(Number(customer.remaining_balance || 0).toFixed(2));
+    const tot = parseFloat(Number(customer.total_credit || rem).toFixed(2));
+    const paid = parseFloat(Number(customer.total_paid || 0).toFixed(2));
     setSettleTarget({
       type: 'customer',
       phone: customer.customer_phone,
-      name: customer.customer_name,
+      name: customer.customer_name || 'Customer',
+      totalAmount: tot,
+      paidAmount: paid,
       maxAmount: rem,
-      title: `Settle Credit for ${customer.customer_name} (${customer.customer_phone})`
+      title: `Settle Credit for ${customer.customer_name || 'Customer'} (${customer.customer_phone})`
     });
-    setSettleAmount(rem.toFixed(2));
+    setSettlementMode(defaultMode);
+    setSettleAmount(defaultMode === 'full' ? rem.toFixed(2) : '');
     setSettlePaymentMethod('cash');
     setSettleNotes('');
     setShowSettleModal(true);
+    if (defaultMode === 'partial') {
+      setTimeout(() => partialAmountInputRef.current?.focus(), 60);
+    }
   };
 
   // Open Partial Settlement Modal for Single Transaction
-  const openTxSettleModal = (tx) => {
+  const openTxSettleModal = (tx, defaultMode = 'full') => {
     const rawRem = tx.remaining_amount !== undefined ? tx.remaining_amount : (tx.amount - (tx.paid_amount || 0));
     const rem = parseFloat(Number(rawRem || 0).toFixed(2));
+    const tot = parseFloat(Number(tx.amount || rem).toFixed(2));
+    const paid = parseFloat(Number(tx.paid_amount || 0).toFixed(2));
     setSettleTarget({
       type: 'transaction',
       id: tx.id,
       billId: tx.bill_id,
       name: tx.party_type === 'vendor' ? (tx.vendor_name || 'Vendor') : (tx.customer_name || 'Customer'),
+      totalAmount: tot,
+      paidAmount: paid,
       maxAmount: rem,
       title: `Settle Bill #${tx.bill_id || tx.id} - ${tx.party_type === 'vendor' ? tx.vendor_name : tx.customer_name}`
     });
-    setSettleAmount(rem.toFixed(2));
+    setSettlementMode(defaultMode);
+    setSettleAmount(defaultMode === 'full' ? rem.toFixed(2) : '');
     setSettlePaymentMethod('cash');
     setSettleNotes('');
     setShowSettleModal(true);
+    if (defaultMode === 'partial') {
+      setTimeout(() => partialAmountInputRef.current?.focus(), 60);
+    }
+  };
+
+  const handleSettlementModeChange = (mode) => {
+    setSettlementMode(mode);
+    if (!settleTarget) return;
+    if (mode === 'full') {
+      setSettleAmount(settleTarget.maxAmount.toFixed(2));
+    } else {
+      setSettleAmount('');
+      setTimeout(() => partialAmountInputRef.current?.focus(), 40);
+    }
   };
 
   // Submit Partial/Full Settlement
   const handleExecuteSettlement = async (shouldPrint = false) => {
     if (!settleTarget) return;
-    const payVal = parseFloat(settleAmount);
+    const rawPay = settlementMode === 'full' ? settleTarget.maxAmount : parseFloat(settleAmount);
+    const payVal = Math.round((Number(rawPay) || 0) * 100) / 100;
     if (isNaN(payVal) || payVal <= 0) {
       return toast.error('Please enter a valid payment amount greater than ₹0');
     }
     if (payVal > settleTarget.maxAmount + 0.01) {
-      return toast.error(`Payment amount (₹${payVal}) cannot exceed remaining balance (₹${settleTarget.maxAmount})`);
+      return toast.error(`Payment amount (₹${payVal.toFixed(2)}) cannot exceed remaining balance (₹${settleTarget.maxAmount.toFixed(2)})`);
     }
 
     try {
@@ -236,7 +266,16 @@ const CreditManagement = () => {
           method: settlePaymentMethod,
           notes: settleNotes
         });
-        toast.success(`Payment of ₹${payVal.toFixed(2)} recorded successfully!`);
+        const remainingAfter = res.data?.remaining_balance !== undefined
+          ? Number(res.data.remaining_balance)
+          : Math.max(0, Math.round((settleTarget.maxAmount - payVal) * 100) / 100);
+        const resultingStatus = res.data?.status || (remainingAfter <= 0.005 ? 'settled' : 'partial');
+
+        if (resultingStatus === 'settled' || remainingAfter <= 0.005) {
+          toast.success(`Full credit settled (₹${payVal.toFixed(2)} paid)!`);
+        } else {
+          toast.success(`Partial payment of ₹${payVal.toFixed(2)} recorded! Remaining balance: ₹${remainingAfter.toFixed(2)}`);
+        }
         
         // Refresh customer details if modal is open
         if (selectedCustomerPhone === settleTarget.phone) {
@@ -248,14 +287,25 @@ const CreditManagement = () => {
           method: settlePaymentMethod,
           notes: settleNotes
         });
-        toast.success(`Payment of ₹${payVal.toFixed(2)} recorded! Status: ${res.data.status?.toUpperCase()}`);
+        const updatedCredit = res.data?.credit || res.data || {};
+        const remainingAfter = updatedCredit.remaining_amount !== undefined
+          ? Number(updatedCredit.remaining_amount)
+          : Math.max(0, Math.round((settleTarget.maxAmount - payVal) * 100) / 100);
+        const resultingStatus = updatedCredit.status || (remainingAfter <= 0.005 ? 'settled' : 'partial');
+
+        if (resultingStatus === 'settled' || remainingAfter <= 0.005) {
+          toast.success(`Full payment of ₹${payVal.toFixed(2)} recorded! Status: SETTLED`);
+        } else {
+          toast.success(`Partial payment of ₹${payVal.toFixed(2)} recorded! Remaining due: ₹${remainingAfter.toFixed(2)}`);
+        }
 
         if (shouldPrint && settleTarget.billId) {
           try {
             await api.post(`/bills/${settleTarget.billId}/print`, { 
               paymentMethod: settlePaymentMethod, 
               isCreditSettlement: true, 
-              settlementPaymentMethod: settlePaymentMethod 
+              settlementPaymentMethod: settlePaymentMethod,
+              settlementAmount: payVal
             });
             toast.success('Receipt sent to printer');
           } catch (pErr) {
@@ -403,9 +453,9 @@ const CreditManagement = () => {
           <span style={{ fontSize: '11px', color: 'var(--text-muted)', fontWeight: 700 }}>Pending supplier credit</span>
         </div>
         <div style={cardStyle}>
-          <span style={{ fontSize: '11px', fontWeight: 800, color: 'var(--text-muted)', textTransform: 'uppercase' }}>Total Settled</span>
+          <span style={{ fontSize: '11px', fontWeight: 800, color: 'var(--text-muted)', textTransform: 'uppercase' }}>Total Collected</span>
           <h3 style={{ fontSize: '30px', fontWeight: 900, color: '#10b981', margin: 0 }}>₹{summary.totalSettledAmount ? summary.totalSettledAmount.toFixed(2) : '0.00'}</h3>
-          <span style={{ fontSize: '11px', color: 'var(--text-muted)', fontWeight: 700 }}>All-time cleared credit</span>
+          <span style={{ fontSize: '11px', color: 'var(--text-muted)', fontWeight: 700 }}>All-time collected credit payments</span>
         </div>
       </div>
 
@@ -808,9 +858,9 @@ const CreditManagement = () => {
                           {tx.remaining_amount > 0 && (
                             <button 
                               onClick={() => openTxSettleModal(tx)}
-                              style={{ padding: '6px 14px', backgroundColor: '#cbd5e1', color: '#1e293b', border: 'none', borderRadius: '8px', fontWeight: 800, fontSize: '12px', cursor: 'pointer', transition: 'opacity 0.2s' }}
+                              style={{ padding: '7px 14px', backgroundColor: '#f59e0b', color: '#ffffff', border: 'none', borderRadius: '8px', fontWeight: 800, fontSize: '12px', cursor: 'pointer', transition: 'opacity 0.2s' }}
                             >
-                              Settle Bill
+                              Settle / Partial Pay
                             </button>
                           )}
                         </div>
@@ -958,98 +1008,247 @@ const CreditManagement = () => {
       {/* ---------------------------------------- */}
       {/* MODAL 3: PARTIAL / FULL SETTLEMENT MODAL */}
       {/* ---------------------------------------- */}
-      {showSettleModal && settleTarget && (
-        <div style={{ position: 'fixed', inset: 0, backgroundColor: 'rgba(0,0,0,0.85)', zIndex: 3000, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '20px', backdropFilter: 'blur(10px)' }}>
-          <div style={{ backgroundColor: 'var(--bg-card)', padding: '28px', borderRadius: '24px', width: '100%', maxWidth: '480px', display: 'flex', flexDirection: 'column', gap: '16px', border: '1px solid var(--bg-border)', boxShadow: '0 30px 60px rgba(0,0,0,0.5)' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-              <h3 style={{ margin: 0, fontSize: '18px', fontWeight: 900, color: 'var(--text-primary)' }}>{settleTarget.title}</h3>
-              <button onClick={() => setShowSettleModal(false)} style={{ background: 'none', border: 'none', color: 'var(--text-muted)', cursor: 'pointer' }}><X size={20}/></button>
-            </div>
+      {showSettleModal && settleTarget && (() => {
+        const numericPay = settlementMode === 'full'
+          ? settleTarget.maxAmount
+          : Math.round((parseFloat(settleAmount || 0) || 0) * 100) / 100;
+        const isOverLimit = numericPay > settleTarget.maxAmount + 0.01;
+        const isValidPay = numericPay > 0 && !isOverLimit;
+        const effectivePay = isValidPay ? numericPay : 0;
+        const remainingAfter = Math.max(0, Math.round((settleTarget.maxAmount - effectivePay) * 100) / 100);
+        const willBeFullSettle = isValidPay && remainingAfter <= 0.005;
 
-            <div style={{ padding: '12px 16px', backgroundColor: 'rgba(245, 158, 11, 0.08)', borderRadius: '12px', border: '1px solid rgba(245, 158, 11, 0.2)', fontSize: '13px', fontWeight: 700, color: '#f59e0b', display: 'flex', justifyContent: 'space-between' }}>
-              <span>Outstanding Balance:</span>
-              <span style={{ fontWeight: 900, fontSize: '15px' }}>₹{settleTarget.maxAmount.toFixed(2)}</span>
-            </div>
+        return (
+          <div style={{ position: 'fixed', inset: 0, backgroundColor: 'rgba(0,0,0,0.85)', zIndex: 3000, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '20px', backdropFilter: 'blur(10px)' }}>
+            <div style={{ backgroundColor: 'var(--bg-card)', padding: '26px', borderRadius: '24px', width: '100%', maxWidth: '500px', display: 'flex', flexDirection: 'column', gap: '16px', border: '1px solid var(--bg-border)', boxShadow: '0 30px 60px rgba(0,0,0,0.5)' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '12px' }}>
+                <div>
+                  <h3 style={{ margin: 0, fontSize: '18px', fontWeight: 900, color: 'var(--text-primary)' }}>{settleTarget.title}</h3>
+                  <span style={{ fontSize: '12px', fontWeight: 700, color: 'var(--text-muted)' }}>
+                    Choose Full Settlement or record a Partial Payment
+                  </span>
+                </div>
+                <button onClick={() => setShowSettleModal(false)} style={{ background: 'none', border: 'none', color: 'var(--text-muted)', cursor: 'pointer', padding: '4px' }}><X size={20}/></button>
+              </div>
 
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-              <label style={{ fontSize: '11px', fontWeight: 800, color: 'var(--text-muted)', textTransform: 'uppercase' }}>Settlement Payment Amount (₹)</label>
-              <input 
-                type="number"
-                step="0.01"
-                placeholder="Enter amount to pay"
-                value={settleAmount}
-                onChange={e => setSettleAmount(e.target.value)}
-                style={{ width: '100%', padding: '12px 14px', borderRadius: '10px', border: '1px solid var(--bg-border)', backgroundColor: 'var(--bg-base)', color: 'var(--text-primary)', fontWeight: 800, fontSize: '18px', outline: 'none', boxSizing: 'border-box' }}
-              />
-              <div style={{ display: 'flex', gap: '8px', marginTop: '4px' }}>
-                <button 
+              {/* 3-Metric Summary Strip */}
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '10px', padding: '12px', backgroundColor: 'var(--bg-base)', borderRadius: '14px', border: '1px solid var(--bg-border)' }}>
+                <div>
+                  <div style={{ fontSize: '10px', fontWeight: 800, color: 'var(--text-muted)', textTransform: 'uppercase' }}>Pending Balance</div>
+                  <div style={{ fontSize: '16px', fontWeight: 900, color: '#f43f5e', marginTop: '2px' }}>₹{settleTarget.maxAmount.toFixed(2)}</div>
+                </div>
+                <div>
+                  <div style={{ fontSize: '10px', fontWeight: 800, color: 'var(--text-muted)', textTransform: 'uppercase' }}>Paying Now</div>
+                  <div style={{ fontSize: '16px', fontWeight: 900, color: '#10b981', marginTop: '2px' }}>₹{effectivePay.toFixed(2)}</div>
+                </div>
+                <div>
+                  <div style={{ fontSize: '10px', fontWeight: 800, color: 'var(--text-muted)', textTransform: 'uppercase' }}>Balance After</div>
+                  <div style={{ fontSize: '16px', fontWeight: 900, color: remainingAfter > 0.005 ? '#f59e0b' : '#10b981', marginTop: '2px' }}>₹{remainingAfter.toFixed(2)}</div>
+                </div>
+              </div>
+
+              {/* Settlement Mode Switch: Full Payment vs Partial Payment */}
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px', backgroundColor: 'var(--bg-base)', padding: '6px', borderRadius: '14px', border: '1px solid var(--bg-border)' }}>
+                <button
                   type="button"
-                  onClick={() => setSettleAmount(settleTarget.maxAmount.toFixed(2))}
-                  style={{ padding: '4px 8px', borderRadius: '6px', border: '1px solid var(--bg-border)', backgroundColor: 'var(--bg-base)', color: '#38bdf8', fontWeight: 800, fontSize: '11px', cursor: 'pointer' }}
+                  onClick={() => handleSettlementModeChange('full')}
+                  style={{
+                    padding: '10px 12px',
+                    borderRadius: '10px',
+                    border: 'none',
+                    cursor: 'pointer',
+                    fontWeight: 900,
+                    fontSize: '13px',
+                    backgroundColor: settlementMode === 'full' ? '#10b981' : 'transparent',
+                    color: settlementMode === 'full' ? '#ffffff' : 'var(--text-secondary)',
+                    transition: 'all 0.15s ease'
+                  }}
                 >
-                  Pay Full Amount (₹{settleTarget.maxAmount.toFixed(2)})
+                  Full Payment (₹{settleTarget.maxAmount.toFixed(2)})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleSettlementModeChange('partial')}
+                  style={{
+                    padding: '10px 12px',
+                    borderRadius: '10px',
+                    border: 'none',
+                    cursor: 'pointer',
+                    fontWeight: 900,
+                    fontSize: '13px',
+                    backgroundColor: settlementMode === 'partial' ? '#f59e0b' : 'transparent',
+                    color: settlementMode === 'partial' ? '#ffffff' : 'var(--text-secondary)',
+                    transition: 'all 0.15s ease'
+                  }}
+                >
+                  Partial Payment
                 </button>
               </div>
-            </div>
 
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-              <label style={{ fontSize: '11px', fontWeight: 800, color: 'var(--text-muted)', textTransform: 'uppercase' }}>Payment Mode</label>
-              <div style={{ display: 'flex', gap: '10px' }}>
-                <button 
-                  type="button"
-                  onClick={() => setSettlePaymentMethod('cash')}
-                  style={{ flex: 1, padding: '10px', borderRadius: '10px', border: settlePaymentMethod === 'cash' ? 'none' : '1px solid var(--bg-border)', backgroundColor: settlePaymentMethod === 'cash' ? '#10b981' : 'transparent', color: settlePaymentMethod === 'cash' ? 'white' : 'var(--text-primary)', fontWeight: 900, cursor: 'pointer', fontSize: '12px', textTransform: 'uppercase' }}
-                >
-                  Cash
-                </button>
-                <button 
-                  type="button"
-                  onClick={() => setSettlePaymentMethod('online')}
-                  style={{ flex: 1, padding: '10px', borderRadius: '10px', border: settlePaymentMethod === 'online' ? 'none' : '1px solid var(--bg-border)', backgroundColor: settlePaymentMethod === 'online' ? '#0ea5e9' : 'transparent', color: settlePaymentMethod === 'online' ? 'white' : 'var(--text-primary)', fontWeight: 900, cursor: 'pointer', fontSize: '12px', textTransform: 'uppercase' }}
-                >
-                  Online (UPI)
-                </button>
-              </div>
-            </div>
-
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-              <label style={{ fontSize: '11px', fontWeight: 800, color: 'var(--text-muted)', textTransform: 'uppercase' }}>Notes / Reference (Optional)</label>
-              <input 
-                placeholder="e.g. Partial payment received"
-                value={settleNotes}
-                onChange={e => setSettleNotes(e.target.value)}
-                style={{ width: '100%', padding: '10px 14px', borderRadius: '10px', border: '1px solid var(--bg-border)', backgroundColor: 'var(--bg-base)', color: 'var(--text-primary)', fontWeight: 700, fontSize: '13px', outline: 'none', boxSizing: 'border-box' }}
-              />
-            </div>
-
-            <div style={{ display: 'flex', gap: '10px', marginTop: '8px' }}>
-              <button 
-                onClick={() => handleExecuteSettlement(false)}
-                disabled={submittingSettle}
-                style={{ flex: 1, padding: '14px', borderRadius: '12px', border: 'none', backgroundColor: '#111827', color: 'white', fontWeight: 900, fontSize: '12px', cursor: 'pointer', textTransform: 'uppercase' }}
-              >
-                {submittingSettle ? 'Saving...' : 'SETTLE & NO PRINT'}
-              </button>
-              {settleTarget.type === 'transaction' && (
-                <button 
-                  onClick={() => handleExecuteSettlement(true)}
-                  disabled={submittingSettle}
-                  style={{ flex: 1, padding: '14px', borderRadius: '12px', border: 'none', backgroundColor: '#111827', color: 'white', fontWeight: 900, fontSize: '12px', cursor: 'pointer', textTransform: 'uppercase' }}
-                >
-                  {submittingSettle ? 'Saving...' : 'SETTLE & PRINT'}
-                </button>
+              {/* Amount Entry (Locked/Displayed for Full, Editable + Quick Presets for Partial) */}
+              {settlementMode === 'partial' ? (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', padding: '14px', borderRadius: '14px', backgroundColor: 'rgba(245, 158, 11, 0.06)', border: '1px solid rgba(245, 158, 11, 0.25)' }}>
+                  <label style={{ fontSize: '11px', fontWeight: 800, color: '#f59e0b', textTransform: 'uppercase' }}>
+                    Enter Partial Payment Amount (₹)
+                  </label>
+                  <div style={{ position: 'relative' }}>
+                    <span style={{ position: 'absolute', left: '14px', top: '50%', transform: 'translateY(-50%)', fontSize: '18px', fontWeight: 900, color: '#f59e0b' }}>₹</span>
+                    <input
+                      ref={partialAmountInputRef}
+                      type="number"
+                      step="0.01"
+                      min="0.01"
+                      max={settleTarget.maxAmount}
+                      placeholder={`Max ₹${settleTarget.maxAmount.toFixed(2)}`}
+                      value={settleAmount}
+                      onWheel={e => e.target.blur()}
+                      onChange={e => setSettleAmount(e.target.value)}
+                      style={{ width: '100%', padding: '12px 14px 12px 34px', borderRadius: '10px', border: isOverLimit ? '1.5px solid #f43f5e' : '1px solid var(--bg-border)', backgroundColor: 'var(--bg-card)', color: 'var(--text-primary)', fontWeight: 900, fontSize: '20px', outline: 'none', boxSizing: 'border-box' }}
+                    />
+                  </div>
+                  {isOverLimit && (
+                    <div style={{ fontSize: '12px', fontWeight: 800, color: '#f43f5e' }}>
+                      Amount cannot exceed pending balance of ₹{settleTarget.maxAmount.toFixed(2)}
+                    </div>
+                  )}
+                  <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', marginTop: '2px' }}>
+                    {[0.25, 0.5, 0.75].map(pct => {
+                      const preset = Math.round(settleTarget.maxAmount * pct * 100) / 100;
+                      if (preset <= 0 || preset >= settleTarget.maxAmount) return null;
+                      return (
+                        <button
+                          key={pct}
+                          type="button"
+                          onClick={() => setSettleAmount(String(preset))}
+                          style={{ padding: '5px 10px', borderRadius: '8px', border: '1px solid rgba(245, 158, 11, 0.35)', backgroundColor: 'var(--bg-card)', color: '#f59e0b', fontWeight: 800, fontSize: '11px', cursor: 'pointer' }}
+                        >
+                          {Math.round(pct * 100)}% (₹{preset})
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              ) : (
+                <div style={{ padding: '12px 16px', borderRadius: '12px', backgroundColor: 'rgba(16, 185, 129, 0.08)', border: '1px solid rgba(16, 185, 129, 0.25)', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <span style={{ fontSize: '12px', fontWeight: 800, color: '#10b981' }}>Paying Full Pending Balance</span>
+                  <span style={{ fontSize: '18px', fontWeight: 900, color: '#10b981' }}>₹{settleTarget.maxAmount.toFixed(2)}</span>
+                </div>
               )}
-            </div>
 
-            <button 
-              onClick={() => setShowSettleModal(false)}
-              style={{ width: '100%', padding: '10px', borderRadius: '10px', border: 'none', backgroundColor: 'var(--bg-border)', color: 'var(--text-secondary)', fontWeight: 800, fontSize: '12px', cursor: 'pointer' }}
-            >
-              Cancel
-            </button>
+              {/* Live Result Status Banner */}
+              {isValidPay && (
+                <div style={{
+                  padding: '10px 14px',
+                  borderRadius: '10px',
+                  fontSize: '12px',
+                  fontWeight: 900,
+                  textTransform: 'uppercase',
+                  letterSpacing: '0.03em',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  gap: '8px',
+                  backgroundColor: willBeFullSettle ? 'rgba(16, 185, 129, 0.12)' : 'rgba(245, 158, 11, 0.12)',
+                  border: `1px solid ${willBeFullSettle ? 'rgba(16, 185, 129, 0.35)' : 'rgba(245, 158, 11, 0.35)'}`,
+                  color: willBeFullSettle ? '#10b981' : '#f59e0b'
+                }}>
+                  {willBeFullSettle
+                    ? 'Full Settlement — Credit will be marked SETTLED'
+                    : `Partial Payment — ₹${remainingAfter.toFixed(2)} will remain pending`}
+                </div>
+              )}
+
+              {/* Payment Mode */}
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                <label style={{ fontSize: '11px', fontWeight: 800, color: 'var(--text-muted)', textTransform: 'uppercase' }}>Payment Mode</label>
+                <div style={{ display: 'flex', gap: '10px' }}>
+                  <button
+                    type="button"
+                    onClick={() => setSettlePaymentMethod('cash')}
+                    style={{ flex: 1, padding: '11px', borderRadius: '10px', border: settlePaymentMethod === 'cash' ? 'none' : '1px solid var(--bg-border)', backgroundColor: settlePaymentMethod === 'cash' ? '#10b981' : 'var(--bg-base)', color: settlePaymentMethod === 'cash' ? 'white' : 'var(--text-primary)', fontWeight: 900, cursor: 'pointer', fontSize: '12px', textTransform: 'uppercase' }}
+                  >
+                    Cash
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSettlePaymentMethod('online')}
+                    style={{ flex: 1, padding: '11px', borderRadius: '10px', border: settlePaymentMethod === 'online' ? 'none' : '1px solid var(--bg-border)', backgroundColor: settlePaymentMethod === 'online' ? '#0ea5e9' : 'var(--bg-base)', color: settlePaymentMethod === 'online' ? 'white' : 'var(--text-primary)', fontWeight: 900, cursor: 'pointer', fontSize: '12px', textTransform: 'uppercase' }}
+                  >
+                    Online (UPI)
+                  </button>
+                </div>
+              </div>
+
+              {/* Notes */}
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                <label style={{ fontSize: '11px', fontWeight: 800, color: 'var(--text-muted)', textTransform: 'uppercase' }}>Notes / Reference (Optional)</label>
+                <input
+                  placeholder={settlementMode === 'partial' ? 'e.g. Partial payment received' : 'e.g. Full credit cleared'}
+                  value={settleNotes}
+                  onChange={e => setSettleNotes(e.target.value)}
+                  style={{ width: '100%', padding: '10px 14px', borderRadius: '10px', border: '1px solid var(--bg-border)', backgroundColor: 'var(--bg-base)', color: 'var(--text-primary)', fontWeight: 700, fontSize: '13px', outline: 'none', boxSizing: 'border-box' }}
+                />
+              </div>
+
+              {/* Action Buttons */}
+              <div style={{ display: 'flex', gap: '10px', marginTop: '4px' }}>
+                <button
+                  type="button"
+                  onClick={() => handleExecuteSettlement(false)}
+                  disabled={submittingSettle || !isValidPay}
+                  style={{
+                    flex: 1,
+                    padding: '13px',
+                    borderRadius: '12px',
+                    border: 'none',
+                    backgroundColor: willBeFullSettle ? '#10b981' : '#f59e0b',
+                    color: '#ffffff',
+                    fontWeight: 900,
+                    fontSize: '12px',
+                    cursor: (submittingSettle || !isValidPay) ? 'not-allowed' : 'pointer',
+                    opacity: (submittingSettle || !isValidPay) ? 0.5 : 1,
+                    textTransform: 'uppercase'
+                  }}
+                >
+                  {submittingSettle
+                    ? 'Saving...'
+                    : (willBeFullSettle ? 'Settle & Save' : `Record ₹${effectivePay.toFixed(0)} Partial`)}
+                </button>
+                {settleTarget.type === 'transaction' && settleTarget.billId && (
+                  <button
+                    type="button"
+                    onClick={() => handleExecuteSettlement(true)}
+                    disabled={submittingSettle || !isValidPay}
+                    style={{
+                      flex: 1,
+                      padding: '13px',
+                      borderRadius: '12px',
+                      border: 'none',
+                      backgroundColor: '#0284c7',
+                      color: '#ffffff',
+                      fontWeight: 900,
+                      fontSize: '12px',
+                      cursor: (submittingSettle || !isValidPay) ? 'not-allowed' : 'pointer',
+                      opacity: (submittingSettle || !isValidPay) ? 0.5 : 1,
+                      textTransform: 'uppercase'
+                    }}
+                  >
+                    {submittingSettle ? 'Saving...' : 'Save & Print Receipt'}
+                  </button>
+                )}
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setShowSettleModal(false)}
+                style={{ width: '100%', padding: '10px', borderRadius: '10px', border: '1px solid var(--bg-border)', backgroundColor: 'var(--bg-base)', color: 'var(--text-secondary)', fontWeight: 800, fontSize: '12px', cursor: 'pointer' }}
+              >
+                Cancel
+              </button>
+            </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
 
       {/* ---------------------------------------- */}
       {/* MODAL 4: VENDOR CREATE / EDIT MODAL */}

@@ -67,6 +67,7 @@ const OrderModal = ({ table, onClose, initialMenu, allTables: passedTables, floo
   const [syncingItems, setSyncingItems] = useState(new Set());
   const [editingPriceId, setEditingPriceId] = useState(null);
   const [editPriceValue, setEditPriceValue] = useState('');
+  const savingPriceRef = useRef(false);
   const [isSuccess, setIsSuccess] = useState(false);
   const [partyType, setPartyType] = useState('customer'); // 'customer' or 'vendor'
   const [customerName, setCustomerName] = useState('');
@@ -482,27 +483,64 @@ const OrderModal = ({ table, onClose, initialMenu, allTables: passedTables, floo
   };
 
   const savePriceChange = async (orderItemId, menuItemId) => {
+    if (savingPriceRef.current) return;
+    const rawVal = String(editPriceValue ?? '').trim();
+    const parsedPrice = parseFloat(rawVal);
+    if (rawVal === '' || isNaN(parsedPrice) || parsedPrice < 0) {
+      setEditingPriceId(null);
+      return;
+    }
+
+    const currentOrderItem = orderItems.find(i => i.id === orderItemId);
+    if (currentOrderItem && Math.abs(Number(currentOrderItem.price) - parsedPrice) < 0.0001) {
+      setEditingPriceId(null);
+      return;
+    }
+
+    savingPriceRef.current = true;
     try {
-      // Find the full menu item to preserve other fields
-      const originalItem = items.find(i => i.id === menuItemId);
-      if (originalItem && editPriceValue) {
+      // Find the full menu item across allItems or current page slice
+      const originalItem =
+        allItems.find(i => Number(i.id) === Number(menuItemId)) ||
+        items.find(i => Number(i.id) === Number(menuItemId));
+
+      if (originalItem && menuItemId) {
         await api.put(`/menu/items/${menuItemId}`, {
-           ...originalItem,
-           price: parseFloat(editPriceValue)
+          ...originalItem,
+          price: parsedPrice
         });
-        
-        // Update local items state
-        setItems(items.map(i => i.id === menuItemId ? { ...i, price: parseFloat(editPriceValue) } : i));
-        
-        // Update local orderItems state
-        setOrderItems(orderItems.map(i => i.id === orderItemId ? { ...i, price: parseFloat(editPriceValue) } : i));
-        
+
+        if (currentOrderItem?.custom_price !== null && currentOrderItem?.custom_price !== undefined && orderItemId) {
+          await api.put(`/tables/${table.id}/order/items/${orderItemId}/custom`, {
+            price: parsedPrice
+          });
+        }
+
+        setAllItems(prev => prev.map(i => Number(i.id) === Number(menuItemId) ? { ...i, price: parsedPrice } : i));
+        setItems(prev => prev.map(i => Number(i.id) === Number(menuItemId) ? { ...i, price: parsedPrice } : i));
+        setOrderItems(prev => prev.map(i =>
+          (i.id === orderItemId || Number(i.menu_item_id) === Number(menuItemId))
+            ? { ...i, price: parsedPrice, ...(i.custom_price != null ? { custom_price: parsedPrice } : {}) }
+            : i
+        ));
         toast.success('Price updated in master menu');
+      } else if (orderItemId) {
+        const res = await api.put(`/tables/${table.id}/order/items/${orderItemId}/custom`, {
+          price: parsedPrice
+        });
+        if (res.data?.items) {
+          setOrderItems(res.data.items);
+        } else {
+          setOrderItems(prev => prev.map(i => i.id === orderItemId ? { ...i, price: parsedPrice, custom_price: parsedPrice } : i));
+        }
+        toast.success('Item price updated');
       }
       setEditingPriceId(null);
     } catch (err) {
-      toast.error('Failed to update price');
+      toast.error(err.response?.data?.message || 'Failed to update price');
       setEditingPriceId(null);
+    } finally {
+      savingPriceRef.current = false;
     }
   };
 
@@ -889,20 +927,78 @@ const OrderModal = ({ table, onClose, initialMenu, allTables: passedTables, floo
           <button onClick={onClose} style={{ width: '48px', height: '48px', borderRadius: '50%', backgroundColor: 'var(--bg-border)', border: 'none', color: 'var(--text-secondary)', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' }}><X size={24} /></button>
         </div>
 
-        <div className="order-modal-content" style={{ flex: 1, display: 'flex', overflow: 'hidden' }}>
-          {/* Menu */}
-          <div className="order-modal-menu" style={{ flex: 1, borderRight: '1px solid var(--border-rgba-05)', display: 'flex', flexDirection: 'column', overflow: 'hidden', minWidth: 0 }}>
-            <div className="order-modal-top-bar" style={{ padding: '16px 24px', display: 'flex', gap: '16px', alignItems: 'center', backgroundColor: 'var(--bg-base)', borderBottom: '1px solid var(--border-rgba-05)', flexWrap: 'wrap' }}>
-              <div className="category-bar" style={{ display: 'flex', gap: '10px', overflowX: 'auto', flex: 1, minWidth: 0 }}>
-                <button onClick={() => { setSelectedCategory('all'); setCurrentPage(1); }} style={{padding: '10px 20px', borderRadius: '12px', border: 'none', fontWeight: 900, cursor: 'pointer', backgroundColor: selectedCategory === 'all' ? '#0ea5e9' : 'var(--bg-border)', color: 'var(--text-primary)', fontSize: '12px', whiteSpace: 'nowrap' }}>{language === 'mr' ? 'सर्व पदार्थ' : 'ALL ITEMS'}</button>
-                {categories.map(cat => (
-                  <button key={cat.id} onClick={() => { setSelectedCategory(cat.id); setCurrentPage(1); }} style={{padding: '10px 20px', borderRadius: '12px', border: 'none', fontWeight: 900, cursor: 'pointer', backgroundColor: selectedCategory === cat.id ? '#0ea5e9' : 'var(--bg-border)', color: 'var(--text-primary)', fontSize: '12px', whiteSpace: 'nowrap' }}>
-                    {isMenuMarathi ? (cat.marathi_name || translateCategory(cat.name) || cat.name) : cat.name.toUpperCase()}
-                  </button>
-                ))}
-              </div>
+        <div className="order-modal-content" style={{ flex: 1, display: 'flex', overflow: 'hidden', minHeight: 0 }}>
+          {/* Left Column: Vertical Categories */}
+          <div
+            className="order-modal-categories category-bar"
+            style={{
+              width: '215px',
+              flexShrink: 0,
+              borderRight: '1px solid var(--border-rgba-05)',
+              backgroundColor: 'var(--bg-base)',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: '8px',
+              padding: '16px 12px',
+              overflowY: 'auto'
+            }}
+          >
+            <div style={{ fontSize: '10px', fontWeight: 900, color: 'var(--text-muted)', letterSpacing: '0.08em', textTransform: 'uppercase', padding: '0 6px 4px' }}>
+              {language === 'mr' ? 'वर्गवारी' : 'Categories'}
+            </div>
+            <button
+              onClick={() => { setSelectedCategory('all'); setCurrentPage(1); }}
+              style={{
+                width: '100%',
+                textAlign: 'left',
+                padding: '11px 14px',
+                borderRadius: '12px',
+                border: selectedCategory === 'all' ? '1px solid #0ea5e9' : '1px solid var(--bg-border)',
+                fontWeight: 900,
+                cursor: 'pointer',
+                backgroundColor: selectedCategory === 'all' ? '#0ea5e9' : 'var(--bg-card)',
+                color: selectedCategory === 'all' ? '#ffffff' : 'var(--text-primary)',
+                fontSize: '12px',
+                boxShadow: selectedCategory === 'all' ? '0 4px 12px rgba(14, 165, 233, 0.25)' : 'none',
+                transition: 'all 0.15s ease',
+                lineHeight: 1.35
+              }}
+            >
+              {language === 'mr' ? 'सर्व पदार्थ' : 'ALL ITEMS'}
+            </button>
+            {categories.map(cat => {
+              const isSelected = selectedCategory === cat.id;
+              return (
+                <button
+                  key={cat.id}
+                  onClick={() => { setSelectedCategory(cat.id); setCurrentPage(1); }}
+                  style={{
+                    width: '100%',
+                    textAlign: 'left',
+                    padding: '11px 14px',
+                    borderRadius: '12px',
+                    border: isSelected ? '1px solid #0ea5e9' : '1px solid var(--bg-border)',
+                    fontWeight: 800,
+                    cursor: 'pointer',
+                    backgroundColor: isSelected ? '#0ea5e9' : 'var(--bg-card)',
+                    color: isSelected ? '#ffffff' : 'var(--text-primary)',
+                    fontSize: '12px',
+                    boxShadow: isSelected ? '0 4px 12px rgba(14, 165, 233, 0.25)' : 'none',
+                    transition: 'all 0.15s ease',
+                    lineHeight: 1.35,
+                    wordBreak: 'break-word'
+                  }}
+                >
+                  {isMenuMarathi ? (cat.marathi_name || translateCategory(cat.name) || cat.name) : cat.name.toUpperCase()}
+                </button>
+              );
+            })}
+          </div>
 
-              <div className="search-bar-container" style={{ position: 'relative', width: '300px' }}>
+          {/* Center Column: Search & Menu Items */}
+          <div className="order-modal-menu" style={{ flex: 1, borderRight: '1px solid var(--border-rgba-05)', display: 'flex', flexDirection: 'column', overflow: 'hidden', minWidth: 0 }}>
+            <div className="order-modal-top-bar" style={{ padding: '14px 24px', display: 'flex', gap: '12px', alignItems: 'center', backgroundColor: 'var(--bg-base)', borderBottom: '1px solid var(--border-rgba-05)' }}>
+              <div className="search-bar-container" style={{ position: 'relative', width: '100%' }}>
                 <div style={{ position: 'absolute', left: '16px', top: '50%', transform: 'translateY(-50%)', color: 'var(--text-muted)' }}>
                   <Search size={18} />
                 </div>
@@ -1001,17 +1097,18 @@ const OrderModal = ({ table, onClose, initialMenu, allTables: passedTables, floo
               </div>
             </div>
             
-            <div style={{ flex: 1, padding: '32px 48px', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '8px', alignContent: 'start' }}>
+            <div style={{ flex: 1, padding: '18px 24px', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '8px', alignContent: 'start' }}>
               {items.map(item => (
                 <div key={item.id} onClick={() => addToOrder(item)} style={{ 
                   backgroundColor: 'var(--bg-base)', 
                   border: '1px solid var(--bg-border)', 
-                  padding: '16px 24px', 
+                  padding: '12px 18px', 
                   borderRadius: '16px', 
                   cursor: 'pointer', 
                   display: 'flex',
                   alignItems: 'center',
                   justifyContent: 'space-between',
+                  gap: '16px',
                   transition: 'all 0.2s cubic-bezier(0.4, 0, 0.2, 1)',
                   position: 'relative'
                 }}
@@ -1197,22 +1294,39 @@ const OrderModal = ({ table, onClose, initialMenu, allTables: passedTables, floo
                                 </div>
                             )}
                             {editingPriceId === item.id ? (
-                              <div style={{ display: 'flex', alignItems: 'center', gap: '6px', marginTop: '2px' }}>
+                              <div
+                                onClick={e => e.stopPropagation()}
+                                style={{ display: 'flex', alignItems: 'center', gap: '6px', marginTop: '2px' }}
+                              >
                                  <span style={{ color: '#10b981', fontSize: '12px' }}>₹</span>
                                  <input 
                                    type="number" 
                                    autoFocus
                                    value={editPriceValue} 
                                    onChange={e => setEditPriceValue(e.target.value)}
+                                   onFocus={e => e.target.select()}
                                    onBlur={() => savePriceChange(item.id, item.menu_item_id)}
-                                   onKeyDown={e => e.key === 'Enter' && savePriceChange(item.id, item.menu_item_id)}
+                                   onKeyDown={e => {
+                                     if (e.key === 'Enter') {
+                                       e.preventDefault();
+                                       e.stopPropagation();
+                                       savePriceChange(item.id, item.menu_item_id);
+                                     } else if (e.key === 'Escape') {
+                                       e.preventDefault();
+                                       setEditingPriceId(null);
+                                     }
+                                   }}
                                    style={{ width: '70px', backgroundColor: 'var(--bg-base)', border: '1px solid #10b981', color: '#10b981', borderRadius: '4px', padding: '2px 4px', fontSize: '12px', outline: 'none', fontWeight: 800 }}
                                  />
                                  <span style={{ color: 'var(--text-muted)', fontSize: '10px' }}>/ unit</span>
                               </div>
                             ) : (
                               <div 
-                                onClick={() => { setEditingPriceId(item.id); setEditPriceValue(Math.round(item.price)); }}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setEditingPriceId(item.id);
+                                  setEditPriceValue(String(Number(item.price || 0)));
+                                }}
                                 style={{ color: '#10b981', fontSize: '12px', cursor: 'pointer', display: 'inline-block', borderBottom: '1px dashed rgba(16,185,129,0.4)', paddingBottom: '1px', marginTop: '2px' }}
                                 title="Edit Unit Price (Updates Master Menu)"
                               >

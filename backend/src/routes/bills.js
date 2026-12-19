@@ -379,7 +379,16 @@ router.put('/:id/pay', auth, async (req, res) => {
 router.post('/:id/print', auth, async (req, res) => {
   try {
     const { id } = req.params;
-    const { paymentMethod, cash_amount, online_amount, cashAmount, onlineAmount } = req.body || {};
+    const {
+      paymentMethod,
+      cash_amount,
+      online_amount,
+      cashAmount,
+      onlineAmount,
+      isCreditSettlement,
+      settlementAmount,
+      settlementPaymentMethod
+    } = req.body || {};
     const bill = await db.query(`
       SELECT b.*, o.room_id, o.table_id,
              r.guest_name, r.check_in_date, r.booking_days, r.total_cost as room_cost,
@@ -448,6 +457,20 @@ router.post('/:id/print', auth, async (req, res) => {
       guestName = billData.guest_name;
     }
 
+    let linkedCredit = null;
+    if (isCreditSettlement || String(billData.payment_method || '').toLowerCase() === 'credit') {
+      const credRes = await db.query(
+        'SELECT amount, paid_amount, status FROM credits WHERE bill_id = $1 AND hotel_id = $2 ORDER BY id DESC LIMIT 1',
+        [id, req.user.hotel_id]
+      );
+      linkedCredit = credRes.rows[0] || null;
+    }
+
+    const creditTotalAmount = linkedCredit ? Number(linkedCredit.amount || billData.final_amount || 0) : Number(billData.final_amount || 0);
+    const creditPaidAmount = linkedCredit ? Number(linkedCredit.paid_amount || 0) : (billData.is_paid ? Number(billData.final_amount || 0) : 0);
+    const creditRemainingAmount = Math.max(0, Math.round((creditTotalAmount - creditPaidAmount) * 100) / 100);
+    const isPartialCreditUnsettled = Boolean(linkedCredit && creditRemainingAmount > 0.005);
+
     let finalCash = parseFloat(cash_amount !== undefined ? cash_amount : (cashAmount !== undefined ? cashAmount : (billData.cash_amount || 0)));
     let finalOnline = parseFloat(online_amount !== undefined ? online_amount : (onlineAmount !== undefined ? onlineAmount : (billData.online_amount || 0)));
     if (paymentMethod === 'cash') {
@@ -458,7 +481,7 @@ router.post('/:id/print', auth, async (req, res) => {
       finalCash = 0;
     }
 
-    if (paymentMethod) {
+    if (paymentMethod && !isCreditSettlement && !isPartialCreditUnsettled) {
       try {
         await db.query(
           'UPDATE bills SET payment_method = $1, cash_amount = $2, online_amount = $3 WHERE id = $4',
@@ -467,9 +490,9 @@ router.post('/:id/print', auth, async (req, res) => {
       } catch (e) {}
     }
 
-    const pMethod = paymentMethod || billData.payment_method || 'upi';
-    const isPaid = billData.is_paid || false;
-    const showUPI = !isPaid && (pMethod === 'upi' || pMethod === 'online');
+    const pMethod = isPartialCreditUnsettled ? 'credit' : (paymentMethod || billData.payment_method || 'upi');
+    const isPaid = isPartialCreditUnsettled ? false : (billData.is_paid || false);
+    const showUPI = !isPaid && (pMethod === 'upi' || pMethod === 'online' || isPartialCreditUnsettled);
 
     const printService = require('../services/printService');
     const payload = {
@@ -503,6 +526,13 @@ router.post('/:id/print', auth, async (req, res) => {
       sgst_percentage: Number(billData.sgst_percentage || 0),
       upiId: showUPI ? (billData.upi_id || '') : '',
       isPaid: isPaid,
+      isCreditSettlement: Boolean(isCreditSettlement),
+      settlementAmount: Number(settlementAmount || 0),
+      settlementPaymentMethod: settlementPaymentMethod || paymentMethod || 'cash',
+      creditTotalAmount,
+      creditPaidAmount,
+      creditRemainingAmount,
+      creditStatus: linkedCredit ? linkedCredit.status : (isPaid ? 'settled' : 'pending'),
       room_charge: roomCharge,
       booking_days: bookingDays,
       guestName: guestName,

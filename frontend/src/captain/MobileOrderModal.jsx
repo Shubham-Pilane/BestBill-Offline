@@ -447,26 +447,44 @@ const MobileOrderModal = ({ table, onClose, initialMenu, allTables: passedTables
   };
 
   const savePriceChange = async (orderItemId, menuItemId) => {
+    const rawVal = String(editPriceValue ?? '').trim();
+    const parsedPrice = parseFloat(rawVal);
+    if (rawVal === '' || isNaN(parsedPrice) || parsedPrice < 0) {
+      setEditingPriceId(null);
+      return;
+    }
     try {
-      // Find the full menu item to preserve other fields
-      const originalItem = items.find(i => i.id === menuItemId);
-      if (originalItem && editPriceValue) {
+      // Find the full menu item across allItems or current page slice
+      const originalItem =
+        allItems.find(i => Number(i.id) === Number(menuItemId)) ||
+        items.find(i => Number(i.id) === Number(menuItemId));
+      if (originalItem && menuItemId) {
         await api.put(`/menu/items/${menuItemId}`, {
            ...originalItem,
-           price: parseFloat(editPriceValue)
+           price: parsedPrice
         });
-        
-        // Update local items state
-        setItems(items.map(i => i.id === menuItemId ? { ...i, price: parseFloat(editPriceValue) } : i));
-        
-        // Update local orderItems state
-        setOrderItems(orderItems.map(i => i.id === orderItemId ? { ...i, price: parseFloat(editPriceValue) } : i));
-        
+        setAllItems(prev => prev.map(i => Number(i.id) === Number(menuItemId) ? { ...i, price: parsedPrice } : i));
+        setItems(prev => prev.map(i => Number(i.id) === Number(menuItemId) ? { ...i, price: parsedPrice } : i));
+        setOrderItems(prev => prev.map(i =>
+          (i.id === orderItemId || Number(i.menu_item_id) === Number(menuItemId))
+            ? { ...i, price: parsedPrice }
+            : i
+        ));
         toast.success('Price updated in master menu');
+      } else if (orderItemId) {
+        const res = await api.put(`/tables/${table.id}/order/items/${orderItemId}/custom`, {
+          price: parsedPrice
+        });
+        if (res.data?.items) {
+          setOrderItems(res.data.items);
+        } else {
+          setOrderItems(prev => prev.map(i => i.id === orderItemId ? { ...i, price: parsedPrice, custom_price: parsedPrice } : i));
+        }
+        toast.success('Item price updated');
       }
       setEditingPriceId(null);
     } catch (err) {
-      toast.error('Failed to update price');
+      toast.error(err.response?.data?.message || 'Failed to update price');
       setEditingPriceId(null);
     }
   };
