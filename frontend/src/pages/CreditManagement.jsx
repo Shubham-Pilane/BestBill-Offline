@@ -1210,9 +1210,7 @@ const CreditManagement = () => {
                     textTransform: 'uppercase'
                   }}
                 >
-                  {submittingSettle
-                    ? 'Saving...'
-                    : (willBeFullSettle ? 'Settle & Save' : `Record ₹${effectivePay.toFixed(0)} Partial`)}
+                  {submittingSettle ? 'Saving...' : 'Settle & No Print'}
                 </button>
                 {settleTarget.type === 'transaction' && settleTarget.billId && (
                   <button
@@ -1233,7 +1231,7 @@ const CreditManagement = () => {
                       textTransform: 'uppercase'
                     }}
                   >
-                    {submittingSettle ? 'Saving...' : 'Save & Print Receipt'}
+                    {submittingSettle ? 'Saving...' : 'Settle & Print'}
                   </button>
                 )}
               </div>
