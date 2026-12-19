@@ -168,7 +168,8 @@ const EditBillModal = ({ bill, onClose, onBillUpdated }) => {
       discountPct = Math.max(0, Math.min(100, parseFloat(discount) || 0));
       discountAmount = Number((initialTotal * (discountPct / 100)).toFixed(2));
     }
-    const unroundedTotal = Math.max(0, Number((initialTotal - discountAmount).toFixed(2)));
+    const parcelCharges = Number(bill?.parcel_charges || 0);
+    const unroundedTotal = Math.max(0, Number((Math.max(0, initialTotal - discountAmount) + parcelCharges).toFixed(2)));
     const grandTotal = Math.ceil(unroundedTotal);
     let roundOff = Number((grandTotal - unroundedTotal).toFixed(2));
     if (roundOff < 0.001 || roundOff >= 1) {
@@ -187,6 +188,7 @@ const EditBillModal = ({ bill, onClose, onBillUpdated }) => {
       sgstAmount,
       discountPct,
       discountAmount,
+      parcelCharges,
       unroundedTotal,
       roundOff,
       grandTotal
@@ -379,6 +381,7 @@ const EditBillModal = ({ bill, onClose, onBillUpdated }) => {
       discount_type: discountType,
       discount_amount: totals.discountAmount,
       discount_value: totals.discountAmount,
+      ...(totals.parcelCharges > 0 ? { parcel_charges: totals.parcelCharges } : {}),
       ...(isPartialPayment ? { cash_amount: resolvedCash, online_amount: resolvedOnline } : {})
     };
   };
@@ -1361,6 +1364,13 @@ const EditBillModal = ({ bill, onClose, onBillUpdated }) => {
                     />
                   </div>
                 </div>
+
+                {totals.parcelCharges > 0 && (
+                  <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '13px', fontWeight: 800, color: '#f59e0b' }}>
+                    <span>Parcel Charges</span>
+                    <span>₹{totals.parcelCharges.toFixed(2)}</span>
+                  </div>
+                )}
 
                 {totals.roundOff > 0 && (
                   <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '13px', fontWeight: 800, color: '#38bdf8' }}>

@@ -1325,7 +1325,13 @@ const BillingHistory = () => {
                         {((selectedBill.discount_type === 'amount' && parseFloat(selectedBill.discount_amount || 0) > 0) || parseFloat(selectedBill.discount_percentage || 0) > 0) && (
                             <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '14px', fontWeight: 800 }}>
                                 <span>{selectedBill.discount_type === 'amount' ? 'DISCOUNT (₹)' : `DISCOUNT (${selectedBill.discount_percentage}%)`}</span>
-                                <span>-₹{(selectedBill.discount_amount !== undefined ? parseFloat(selectedBill.discount_amount) : Math.max(0, (parseFloat(selectedBill.subtotal || 0) + parseFloat(selectedBill.gst || 0) + parseFloat(selectedBill.cgst || 0) + parseFloat(selectedBill.sgst || 0)) - (parseFloat(selectedBill.final_amount || 0) - parseFloat(selectedBill.round_off || 0)))).toFixed(2)}</span>
+                                <span>-₹{(selectedBill.discount_amount !== undefined ? parseFloat(selectedBill.discount_amount) : Math.max(0, (parseFloat(selectedBill.subtotal || 0) + parseFloat(selectedBill.gst || 0) + parseFloat(selectedBill.cgst || 0) + parseFloat(selectedBill.sgst || 0) + parseFloat(selectedBill.parcel_charges || 0)) - (parseFloat(selectedBill.final_amount || 0) - parseFloat(selectedBill.round_off || 0)))).toFixed(2)}</span>
+                            </div>
+                        )}
+                        {parseFloat(selectedBill.parcel_charges || 0) > 0 && (
+                            <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '14px', fontWeight: 800, color: selectedBill.is_paid ? 'white' : '#f59e0b' }}>
+                                <span>PARCEL CHARGES</span>
+                                <span>₹{parseFloat(selectedBill.parcel_charges).toFixed(2)}</span>
                             </div>
                         )}
                         {parseFloat(selectedBill.round_off || 0) > 0 && (

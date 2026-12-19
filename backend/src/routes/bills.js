@@ -102,11 +102,13 @@ async function getFullBillById(billId, hotelId, queryRunner = db) {
     : Number(billRow.total_amount || 0);
   const { gstRate, cgstRate, sgstRate } = resolveEffectiveTaxRates(billRow);
   const roundOffVal = Number(billRow.round_off || 0);
-  const discountAmount = Math.max(0, Number(((subtotal + Number(billRow.gst || 0) + Number(billRow.cgst || 0) + Number(billRow.sgst || 0)) - (Number(billRow.final_amount || 0) - roundOffVal)).toFixed(2)));
+  const parcelChargesVal = Number(billRow.parcel_charges || 0);
+  const discountAmount = Math.max(0, Number(((subtotal + Number(billRow.gst || 0) + Number(billRow.cgst || 0) + Number(billRow.sgst || 0) + parcelChargesVal) - (Number(billRow.final_amount || 0) - roundOffVal)).toFixed(2)));
 
   return {
     ...billRow,
     room_charge: roomCharge,
+    parcel_charges: parcelChargesVal,
     items: items.rows,
     subtotal,
     discount_amount: discountAmount,
@@ -132,7 +134,7 @@ router.get('/:id', auth, async (req, res) => {
 // Edit / Update an existing bill's items, prices, quantities, discount, and totals
 router.put('/:id', auth, async (req, res) => {
   const { id } = req.params;
-  const { items, discount_percentage, discount_type, discount_amount, discount_value } = req.body || {};
+  const { items, discount_percentage, discount_type, discount_amount, discount_value, parcel_charges } = req.body || {};
 
   if (!Array.isArray(items)) {
     return res.status(400).json({ message: 'Items array is required' });
@@ -153,7 +155,7 @@ router.put('/:id', auth, async (req, res) => {
     await client.query('BEGIN');
 
     const billRes = await client.query(`
-      SELECT b.*, o.id as resolved_order_id, o.room_id, o.table_id, r.total_cost as room_cost, 
+      SELECT b.*, o.id as resolved_order_id, o.room_id, o.table_id, r.total_cost as room_cost, t.table_number,
              h.gst_percentage, h.cgst_percentage, h.sgst_percentage
       FROM bills b
       JOIN orders o ON b.order_id = o.id
@@ -266,7 +268,11 @@ router.put('/:id', auth, async (req, res) => {
         : Number(billRow.discount_percentage || 0);
       discountAmount = Number((initialTotal * (discountPct / 100)).toFixed(2));
     }
-    const unroundedTotal = Math.max(0, Number((initialTotal - discountAmount).toFixed(2)));
+    const isParcelBill = String(billRow.table_number || '').toLowerCase().includes('parcel');
+    const parcelCharges = isParcelBill
+      ? Math.max(0, Number((parseFloat(parcel_charges !== undefined ? parcel_charges : (billRow.parcel_charges || 0)) || 0).toFixed(2)))
+      : 0;
+    const unroundedTotal = Math.max(0, Number((Math.max(0, initialTotal - discountAmount) + parcelCharges).toFixed(2)));
     const finalAmount = Math.ceil(unroundedTotal);
     let roundOff = Number((finalAmount - unroundedTotal).toFixed(2));
     if (roundOff < 0.001 || roundOff >= 1) {
@@ -313,12 +319,12 @@ router.put('/:id', auth, async (req, res) => {
 
     await client.query(
       `UPDATE bills
-       SET total_amount = $1, gst = $2, cgst = $3, sgst = $4, round_off = $5, final_amount = $6,
-           discount_percentage = $7, discount_type = $8, discount_amount = $9,
-           cash_amount = COALESCE($10, cash_amount),
-           online_amount = COALESCE($11, online_amount)
-       WHERE id = $12`,
-      [subtotal, gst, cgst, sgst, roundOff, finalAmount, discountPct, discType, discountAmount, updatedCash, updatedOnline, id]
+       SET total_amount = $1, gst = $2, cgst = $3, sgst = $4, round_off = $5, parcel_charges = $6, final_amount = $7,
+           discount_percentage = $8, discount_type = $9, discount_amount = $10,
+           cash_amount = COALESCE($11, cash_amount),
+           online_amount = COALESCE($12, online_amount)
+       WHERE id = $13`,
+      [subtotal, gst, cgst, sgst, roundOff, parcelCharges, finalAmount, discountPct, discType, discountAmount, updatedCash, updatedOnline, id]
     );
 
     // Keep linked credit record synchronized with updated bill total
@@ -488,6 +494,7 @@ router.post('/:id/print', auth, async (req, res) => {
       cgst: Number(billData.cgst || 0),
       sgst: Number(billData.sgst || 0),
       roundOff: Number(billData.round_off || 0),
+      parcelCharges: Number(billData.parcel_charges || 0),
       finalAmount: Number(billData.final_amount),
       discountPercentage: Number(billData.discount_percentage || 0),
       discountType: billData.discount_type || 'percentage',

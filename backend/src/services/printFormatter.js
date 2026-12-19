@@ -603,10 +603,11 @@ function formatBill(data) {
     const cgstVal = parseFloat(data.cgst || 0);
     const sgstVal = parseFloat(data.sgst || 0);
     const roundOffVal = parseFloat(data.roundOff !== undefined ? data.roundOff : (data.round_off || 0));
+    const parcelChargesVal = parseFloat(data.parcelCharges !== undefined ? data.parcelCharges : (data.parcel_charges || 0));
     const finalAmount = parseFloat(data.finalAmount || data.total || 0);
 
     let addedSubItems = false;
-    if (subtotalVal > 0 && (gstVal > 0 || cgstVal > 0 || sgstVal > 0 || data.discountPercentage > 0 || roundOffVal > 0)) {
+    if (subtotalVal > 0 && (gstVal > 0 || cgstVal > 0 || sgstVal > 0 || data.discountPercentage > 0 || roundOffVal > 0 || parcelChargesVal > 0)) {
       builder.keyValue('Subtotal:', subtotalVal.toFixed(2), mg + padText(`Subtotal:`, LINE_WIDTH - TOT_LEN, 'right') + padText(subtotalVal.toFixed(2), TOT_LEN, 'right'), true);
       addedSubItems = true;
     }
@@ -629,12 +630,17 @@ function formatBill(data) {
     const isAmountDisc = data.discountType === 'amount' || data.discount_type === 'amount';
     const discAmt = (data.discountAmount !== undefined && data.discountAmount !== null)
       ? parseFloat(data.discountAmount)
-      : ((data.discount_amount !== undefined && data.discount_amount !== null) ? parseFloat(data.discount_amount) : ((subtotalVal + gstVal + cgstVal + sgstVal) - (finalAmount - roundOffVal)));
+      : ((data.discount_amount !== undefined && data.discount_amount !== null) ? parseFloat(data.discount_amount) : ((subtotalVal + gstVal + cgstVal + sgstVal + parcelChargesVal) - (finalAmount - roundOffVal)));
     if (isAmountDisc && discAmt > 0) {
       builder.keyValue('Disc (Fixed):', '-' + discAmt.toFixed(2), mg + padText(`Disc (Fixed):`, LINE_WIDTH - TOT_LEN, 'right') + padText('-' + discAmt.toFixed(2), TOT_LEN, 'right'), true);
       addedSubItems = true;
     } else if (data.discountPercentage > 0 && discAmt > 0) {
       builder.keyValue(`Disc (${data.discountPercentage}%):`, '-' + discAmt.toFixed(2), mg + padText(`Disc (${data.discountPercentage}%):`, LINE_WIDTH - TOT_LEN, 'right') + padText('-' + discAmt.toFixed(2), TOT_LEN, 'right'), true);
+      addedSubItems = true;
+    }
+
+    if (parcelChargesVal > 0) {
+      builder.keyValue('Parcel Charges:', parcelChargesVal.toFixed(2), mg + padText('Parcel Charges:', LINE_WIDTH - TOT_LEN, 'right') + padText(parcelChargesVal.toFixed(2), TOT_LEN, 'right'), true);
       addedSubItems = true;
     }
 
@@ -869,10 +875,11 @@ function formatBill(data) {
   const cgstVal = parseFloat(data.cgst || 0);
   const sgstVal = parseFloat(data.sgst || 0);
   const roundOffVal = parseFloat(data.roundOff !== undefined ? data.roundOff : (data.round_off || 0));
+  const parcelChargesVal = parseFloat(data.parcelCharges !== undefined ? data.parcelCharges : (data.parcel_charges || 0));
   const finalAmount = parseFloat(data.finalAmount || data.total || 0);
 
   let addedSubItems = false;
-  if (subtotalVal > 0 && (gstVal > 0 || cgstVal > 0 || sgstVal > 0 || data.discountPercentage > 0 || roundOffVal > 0)) {
+  if (subtotalVal > 0 && (gstVal > 0 || cgstVal > 0 || sgstVal > 0 || data.discountPercentage > 0 || roundOffVal > 0 || parcelChargesVal > 0)) {
     const subtotalLabel = isMarathi ? `उपएकूण:` : `Subtotal:`;
     builder.keyValue(subtotalLabel, subtotalVal.toFixed(2), mg + padText(subtotalLabel, LINE_WIDTH - TOT_LEN, 'right') + padText(subtotalVal.toFixed(2), TOT_LEN, 'right'), true);
     addedSubItems = true;
@@ -899,7 +906,7 @@ function formatBill(data) {
   const isAmountDisc = data.discountType === 'amount' || data.discount_type === 'amount';
   const discAmt = (data.discountAmount !== undefined && data.discountAmount !== null)
     ? parseFloat(data.discountAmount)
-    : ((data.discount_amount !== undefined && data.discount_amount !== null) ? parseFloat(data.discount_amount) : ((subtotalVal + gstVal + cgstVal + sgstVal) - (finalAmount - roundOffVal)));
+    : ((data.discount_amount !== undefined && data.discount_amount !== null) ? parseFloat(data.discount_amount) : ((subtotalVal + gstVal + cgstVal + sgstVal + parcelChargesVal) - (finalAmount - roundOffVal)));
   if (isAmountDisc && discAmt > 0) {
     const discLabel = isMarathi ? `सूट (निश्चित):` : `Disc (Fixed):`;
     builder.keyValue(discLabel, '-' + discAmt.toFixed(2), mg + padText(discLabel, LINE_WIDTH - TOT_LEN, 'right') + padText('-' + discAmt.toFixed(2), TOT_LEN, 'right'), true);
@@ -907,6 +914,12 @@ function formatBill(data) {
   } else if (data.discountPercentage > 0 && discAmt > 0) {
     const discLabel = isMarathi ? `सूट (${data.discountPercentage}%):` : `Disc (${data.discountPercentage}%):`;
     builder.keyValue(discLabel, '-' + discAmt.toFixed(2), mg + padText(discLabel, LINE_WIDTH - TOT_LEN, 'right') + padText('-' + discAmt.toFixed(2), TOT_LEN, 'right'), true);
+    addedSubItems = true;
+  }
+
+  if (parcelChargesVal > 0) {
+    const parcelLabel = isMarathi ? `पार्सल चार्जेस:` : `Parcel Charges:`;
+    builder.keyValue(parcelLabel, parcelChargesVal.toFixed(2), mg + padText(parcelLabel, LINE_WIDTH - TOT_LEN, 'right') + padText(parcelChargesVal.toFixed(2), TOT_LEN, 'right'), true);
     addedSubItems = true;
   }
 

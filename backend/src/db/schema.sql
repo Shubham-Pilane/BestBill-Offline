@@ -32,6 +32,7 @@ CREATE TABLE public.bills (
     cgst numeric(10,2) DEFAULT 0.00,
     sgst numeric(10,2) DEFAULT 0.00,
     round_off numeric(10,2) DEFAULT 0.00,
+    parcel_charges numeric(10,2) DEFAULT 0.00,
     final_amount numeric(10,2) NOT NULL,
     customer_phone character varying(20),
     created_at timestamp without time zone DEFAULT CURRENT_TIMESTAMP,

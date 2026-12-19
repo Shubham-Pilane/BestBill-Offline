@@ -71,6 +71,9 @@ const OrderModal = ({ table, onClose, initialMenu, allTables: passedTables, floo
   const savingPriceRef = useRef(false);
   const [isSuccess, setIsSuccess] = useState(false);
   const [directPaying, setDirectPaying] = useState(false);
+  const [parcelChargesInput, setParcelChargesInput] = useState('');
+  const [showParcelChargesInput, setShowParcelChargesInput] = useState(false);
+  const [savingParcelCharges, setSavingParcelCharges] = useState(false);
   const [partyType, setPartyType] = useState('customer'); // 'customer' or 'vendor'
   const [customerName, setCustomerName] = useState('');
   const [selectedVendorId, setSelectedVendorId] = useState('');
@@ -227,6 +230,7 @@ const OrderModal = ({ table, onClose, initialMenu, allTables: passedTables, floo
     setPartnerToDelete(partnerName);
   };
 
+  const isParcelCounter = String(table?.table_number || table?.id || '').toLowerCase().includes('parcel');
   const isOnlineCounter = String(table?.table_number || table?.id || '').toLowerCase().includes('online');
   const isCancelEnabled = Boolean(user?.cancelOrdersEnabled || cancelOrdersEnabled);
 
@@ -342,6 +346,9 @@ const OrderModal = ({ table, onClose, initialMenu, allTables: passedTables, floo
         const ab = orderRes.data.activeBill;
         setActiveBill(ab || null);
         if (ab) {
+          const pc = Number(ab.parcel_charges || 0);
+          setParcelChargesInput(pc > 0 ? String(pc) : '');
+          setShowParcelChargesInput(pc > 0);
           if (ab.notes) setKitchenNotes(ab.notes);
           if (ab.payment_method) setSelectedPaymentMethod(ab.payment_method);
           if (ab.payment_method === 'partial') {
@@ -688,6 +695,9 @@ const OrderModal = ({ table, onClose, initialMenu, allTables: passedTables, floo
       });
       setBillData(res.data);
       setActiveBill(res.data);
+      const pc = Number(res.data?.parcel_charges || 0);
+      setParcelChargesInput(pc > 0 ? String(pc) : '');
+      if (pc > 0) setShowParcelChargesInput(true);
       setShowBill(true);
       toast.success('Bill finalized!', {
         icon: '🧾',
@@ -755,13 +765,57 @@ const OrderModal = ({ table, onClose, initialMenu, allTables: passedTables, floo
       setPrintingCancelledKot(false);
     }
   };
+  const syncParcelCharges = async (rawOverride) => {
+    if (!isParcelCounter || !billData || billData.is_paid) return billData;
+    const rawStr = rawOverride !== undefined ? String(rawOverride) : String(parcelChargesInput ?? '');
+    const parsed = rawStr.trim() === '' ? 0 : parseFloat(rawStr);
+    if (isNaN(parsed) || parsed < 0) {
+      toast.error('Please enter a valid parcel charges amount');
+      return billData;
+    }
+    const normalized = Number(parsed.toFixed(2));
+    if (Math.abs(normalized - Number(billData.parcel_charges || 0)) < 0.001) {
+      return billData;
+    }
+    setSavingParcelCharges(true);
+    try {
+      const res = await api.put(`/tables/${table.id}/bill/${billData.id}/parcel-charges`, {
+        parcel_charges: normalized
+      });
+      const updated = {
+        ...billData,
+        parcel_charges: res.data.parcel_charges,
+        round_off: res.data.round_off,
+        final_amount: res.data.final_amount,
+        total_amount: res.data.final_amount
+      };
+      setBillData(updated);
+      setActiveBill(updated);
+      setParcelChargesInput(normalized > 0 ? String(normalized) : '');
+      toast.success(normalized > 0 ? `Parcel charges ₹${normalized.toFixed(2)} added` : 'Parcel charges removed');
+      return updated;
+    } catch (err) {
+      toast.error(err.response?.data?.message || 'Failed to update parcel charges');
+      return billData;
+    } finally {
+      setSavingParcelCharges(false);
+    }
+  };
+
   const printBill = async () => {
     if (!billData) return;
     if (selectedPaymentMethod === 'partial' && !validatePartialPayment()) return;
     try {
+      let activeBillForPrint = billData;
+      if (isParcelCounter && !billData.is_paid) {
+        const pendingVal = parcelChargesInput.trim() === '' ? 0 : (parseFloat(parcelChargesInput) || 0);
+        if (Math.abs(pendingVal - Number(billData.parcel_charges || 0)) >= 0.01) {
+          activeBillForPrint = await syncParcelCharges(parcelChargesInput);
+        }
+      }
       const cashVal = selectedPaymentMethod === 'partial' ? parseFloat(partialCashAmount || 0) : undefined;
       const onlineVal = selectedPaymentMethod === 'partial' ? parseFloat(partialOnlineAmount || 0) : undefined;
-      await api.post(`/bills/${billData.id}/print`, { 
+      await api.post(`/bills/${activeBillForPrint.id}/print`, { 
         paymentMethod: selectedPaymentMethod,
         cash_amount: cashVal,
         online_amount: onlineVal
@@ -792,6 +846,8 @@ const OrderModal = ({ table, onClose, initialMenu, allTables: passedTables, floo
       setShowBill(false);
       setBillData(null);
       setActiveBill(null);
+      setParcelChargesInput('');
+      setShowParcelChargesInput(false);
       window.dispatchEvent(new Event('bestbill-table-refresh'));
       toast.success('Bill cancelled. Returning to order.');
     } catch (err) {
@@ -803,8 +859,15 @@ const OrderModal = ({ table, onClose, initialMenu, allTables: passedTables, floo
     if (!billData) return;
     if (selectedPaymentMethod === 'partial' && !validatePartialPayment()) return;
     try {
-      if (!billData.is_paid) {
-        await confirmPayment(selectedPaymentMethod);
+      let currentBill = billData;
+      if (isParcelCounter && !billData.is_paid) {
+        const pendingVal = parcelChargesInput.trim() === '' ? 0 : (parseFloat(parcelChargesInput) || 0);
+        if (Math.abs(pendingVal - Number(billData.parcel_charges || 0)) >= 0.01) {
+          currentBill = await syncParcelCharges(parcelChargesInput);
+        }
+      }
+      if (!currentBill.is_paid) {
+        await confirmPayment(selectedPaymentMethod, currentBill);
       } else {
         toast.success('Transaction settled!');
         setTimeout(() => onClose(), 1500);
@@ -894,13 +957,20 @@ const OrderModal = ({ table, onClose, initialMenu, allTables: passedTables, floo
     }
   };
 
-  const confirmPayment = async (method = 'upi') => {
+  const confirmPayment = async (method = 'upi', billOverride = null) => {
+    let targetBill = billOverride || billData;
     try {
+       if (isParcelCounter && targetBill && !targetBill.is_paid) {
+         const pendingVal = parcelChargesInput.trim() === '' ? 0 : (parseFloat(parcelChargesInput) || 0);
+         if (Math.abs(pendingVal - Number(targetBill.parcel_charges || 0)) >= 0.01) {
+           targetBill = await syncParcelCharges(parcelChargesInput);
+         }
+       }
        if (method === 'credit') {
           const payload = {
-            bill_id: billData.id,
+            bill_id: targetBill.id,
             party_type: partyType,
-            amount: parseFloat(billData.final_amount),
+            amount: parseFloat(targetBill.final_amount),
             vendor_id: partyType === 'vendor' ? Number(selectedVendorId) : null,
             customer_name: partyType === 'customer' ? customerName : null,
             customer_phone: partyType === 'customer' ? customerPhone : null
@@ -925,7 +995,7 @@ const OrderModal = ({ table, onClose, initialMenu, allTables: passedTables, floo
           if (!validatePartialPayment()) return;
           const cashVal = parseFloat(partialCashAmount || 0);
           const onlineVal = parseFloat(partialOnlineAmount || 0);
-          await api.put(`/tables/bill/${billData.id}/pay`, { 
+          await api.put(`/tables/bill/${targetBill.id}/pay`, { 
             method: 'partial',
             cash_amount: cashVal,
             online_amount: onlineVal
@@ -945,7 +1015,7 @@ const OrderModal = ({ table, onClose, initialMenu, allTables: passedTables, floo
           }, 1800);
           return;
        }
-       await api.put(`/tables/bill/${billData.id}/pay`, { method });
+       await api.put(`/tables/bill/${targetBill.id}/pay`, { method });
        clearTableCancelAuth(table?.id);
        setBillData(prev => ({ ...prev, is_paid: true, payment_method: method }));
        setIsSuccess(true);
@@ -1125,7 +1195,7 @@ const OrderModal = ({ table, onClose, initialMenu, allTables: passedTables, floo
                      {table.floor ? `${table.floor} • ` : ''}Menu {targetMenuNumber}
                    </span>
                  )}
-                 {((activeBill?.is_printed && !activeBill?.is_paid) || table.is_pending_payment) && (
+                 {Boolean((activeBill?.is_printed && !activeBill?.is_paid) || table.is_pending_payment) && (
                     <span style={{ fontSize: '10px', fontWeight: 900, color: '#ea580c', backgroundColor: 'rgba(249, 115, 22, 0.14)', border: '1px solid rgba(249, 115, 22, 0.4)', padding: '2px 8px', borderRadius: '6px', textTransform: 'uppercase' }}>
                       Pending Payment
                     </span>
@@ -1946,6 +2016,12 @@ const OrderModal = ({ table, onClose, initialMenu, allTables: passedTables, floo
                        <span>-₹{parseFloat(billData.discount_amount || 0).toFixed(2)}</span>
                      </div>
                    )}
+                   {parseFloat(billData.parcel_charges || 0) > 0 && (
+                     <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '14px', fontWeight: 800, color: '#fbbf24' }}>
+                       <span>PARCEL CHARGES</span>
+                       <span>₹{parseFloat(billData.parcel_charges).toFixed(2)}</span>
+                     </div>
+                   )}
                    {parseFloat(billData.round_off || 0) > 0 && (
                      <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '14px', fontWeight: 800, color: '#38bdf8' }}><span>ROUND OFF</span><span>+₹{parseFloat(billData.round_off).toFixed(2)}</span></div>
                    )}
@@ -2574,6 +2650,122 @@ const OrderModal = ({ table, onClose, initialMenu, allTables: passedTables, floo
                         />
                      </div>
                    )}
+
+                  {isParcelCounter && !billData.is_paid && (
+                    <div style={{
+                      backgroundColor: 'var(--bg-base)',
+                      border: '1px solid rgba(245, 158, 11, 0.35)',
+                      borderRadius: '14px',
+                      padding: '10px 12px',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: '8px'
+                    }}>
+                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
+                        <button
+                          type="button"
+                          onClick={() => setShowParcelChargesInput(prev => !prev)}
+                          style={{
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: '6px',
+                            background: 'none',
+                            border: 'none',
+                            padding: 0,
+                            cursor: 'pointer',
+                            fontSize: '12px',
+                            fontWeight: 900,
+                            color: '#f59e0b',
+                            textTransform: 'uppercase',
+                            letterSpacing: '0.04em'
+                          }}
+                        >
+                          <Plus size={14} />
+                          Parcel Charges
+                        </button>
+                        {parseFloat(billData.parcel_charges || 0) > 0 && (
+                          <span style={{ fontSize: '12px', fontWeight: 900, color: '#10b981' }}>
+                            ₹{parseFloat(billData.parcel_charges).toFixed(2)}
+                          </span>
+                        )}
+                      </div>
+                      {(showParcelChargesInput || parseFloat(billData.parcel_charges || 0) > 0) && (
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                          <span style={{ fontSize: '14px', fontWeight: 900, color: '#f59e0b' }}>₹</span>
+                          <input
+                            type="number"
+                            min="0"
+                            step="any"
+                            placeholder="0"
+                            value={parcelChargesInput}
+                            onFocus={(e) => e.target.select()}
+                            onChange={(e) => setParcelChargesInput(e.target.value)}
+                            onBlur={() => syncParcelCharges(parcelChargesInput)}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') {
+                                e.preventDefault();
+                                syncParcelCharges(parcelChargesInput);
+                              }
+                            }}
+                            style={{
+                              flex: 1,
+                              minWidth: 0,
+                              padding: '7px 10px',
+                              borderRadius: '8px',
+                              border: '1px solid var(--bg-border)',
+                              backgroundColor: 'var(--bg-card)',
+                              color: 'var(--text-primary)',
+                              fontWeight: 800,
+                              fontSize: '13px',
+                              outline: 'none'
+                            }}
+                          />
+                          <button
+                            type="button"
+                            disabled={savingParcelCharges}
+                            onClick={() => syncParcelCharges(parcelChargesInput)}
+                            style={{
+                              padding: '7px 10px',
+                              borderRadius: '8px',
+                              border: 'none',
+                              backgroundColor: '#f59e0b',
+                              color: '#ffffff',
+                              fontWeight: 900,
+                              fontSize: '11px',
+                              cursor: savingParcelCharges ? 'default' : 'pointer',
+                              whiteSpace: 'nowrap'
+                            }}
+                          >
+                            {savingParcelCharges ? '...' : 'Apply'}
+                          </button>
+                          {(parcelChargesInput || parseFloat(billData.parcel_charges || 0) > 0) && (
+                            <button
+                              type="button"
+                              disabled={savingParcelCharges}
+                              onClick={() => {
+                                setParcelChargesInput('');
+                                syncParcelCharges('0');
+                              }}
+                              title="Clear Parcel Charges"
+                              style={{
+                                padding: '7px',
+                                borderRadius: '8px',
+                                border: '1px solid var(--bg-border)',
+                                backgroundColor: 'transparent',
+                                color: '#ef4444',
+                                cursor: 'pointer',
+                                display: 'flex',
+                                alignItems: 'center',
+                                justifyContent: 'center'
+                              }}
+                            >
+                              <X size={13} />
+                            </button>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  )}
 
                   <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
                     <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>

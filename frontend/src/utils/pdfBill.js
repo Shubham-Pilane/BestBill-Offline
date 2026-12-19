@@ -131,7 +131,8 @@ export const createBillPDFDocDefinition = (billData, hotelInfo = {}) => {
   const discountPercentage = parseFloat(billData.discount_percentage || 0);
   const isAmountDiscount = billData.discount_type === 'amount';
   const roundOffAmount = parseFloat(billData.round_off || billData.roundOff || 0);
-  const finalAmount = parseFloat(billData.final_amount || (subtotal + gstAmount + cgstAmount + sgstAmount));
+  const parcelCharges = parseFloat(billData.parcel_charges || billData.parcelCharges || 0);
+  const finalAmount = parseFloat(billData.final_amount || (subtotal + gstAmount + cgstAmount + sgstAmount + parcelCharges));
   const discountVal = billData.discount_amount !== undefined
     ? parseFloat(billData.discount_amount)
     : (isAmountDiscount ? parseFloat(billData.discount || 0) : (subtotal + gstAmount + cgstAmount + sgstAmount) * (discountPercentage / 100));
@@ -260,6 +261,7 @@ export const createBillPDFDocDefinition = (billData, hotelInfo = {}) => {
                 (cgstPercentage > 0 && cgstAmount > 0) ? [isMarathi ? `सीजीएसटी (${cgstPercentage}%):` : `CGST (${cgstPercentage}%):`, { text: `₹${formatAmount(cgstAmount)}`, alignment: 'right' }] : null,
                 (sgstPercentage > 0 && sgstAmount > 0) ? [isMarathi ? `एसजीएसटी (${sgstPercentage}%):` : `SGST (${sgstPercentage}%):`, { text: `₹${formatAmount(sgstAmount)}`, alignment: 'right' }] : null,
                 (discountPercentage > 0 || discountVal > 0) ? [isMarathi ? (isAmountDiscount ? 'सूट (निश्चित):' : `सवलत (${discountPercentage}%):`) : (isAmountDiscount ? 'Discount (Fixed):' : `Discount (${discountPercentage}%):`), { text: `-₹${formatAmount(discountVal)}`, alignment: 'right' }] : null,
+                parcelCharges > 0 ? [isMarathi ? 'पार्सल चार्जेस (Parcel Charges):' : 'Parcel Charges:', { text: `₹${formatAmount(parcelCharges)}`, alignment: 'right' }] : null,
                 roundOffAmount > 0 ? [isMarathi ? 'राउंड ऑफ (Round Off):' : 'Round Off:', { text: `+₹${formatAmount(roundOffAmount)}`, alignment: 'right' }] : null,
                 [
                   { text: isMarathi ? 'एकूण देय (Grand Total):' : 'Grand Total:', bold: true, fontSize: scaleFs(13), color: '#0f172a' },
@@ -342,6 +344,7 @@ export const shareBillPDFViaWhatsApp = (billData, hotelInfo = {}, customerPhone 
       const cgstVal = parseFloat(billData.cgst || 0);
       const sgstVal = parseFloat(billData.sgst || 0);
       const roundOffVal = parseFloat(billData.round_off || billData.roundOff || 0);
+      const parcelChargesVal = parseFloat(billData.parcel_charges || billData.parcelCharges || 0);
       const gstPercent = billData.gst_percentage !== undefined ? billData.gst_percentage : (hotelInfo.gst_percentage || 0);
       const cgstPercent = billData.cgst_percentage !== undefined ? billData.cgst_percentage : (hotelInfo.cgst_percentage || 0);
       const sgstPercent = billData.sgst_percentage !== undefined ? billData.sgst_percentage : (hotelInfo.sgst_percentage || 0);
@@ -360,6 +363,7 @@ export const shareBillPDFViaWhatsApp = (billData, hotelInfo = {}, customerPhone 
         (cgstPercent > 0 && cgstVal > 0 ? `*CGST (${cgstPercent}%):* ₹${formatAmount(cgstVal)}\n` : '') +
         (sgstPercent > 0 && sgstVal > 0 ? `*SGST (${sgstPercent}%):* ₹${formatAmount(sgstVal)}\n` : '') +
         `${discountText}` +
+        (parcelChargesVal > 0 ? `\n*Parcel Charges:* ₹${formatAmount(parcelChargesVal)}` : '') +
         (roundOffVal > 0 ? `\n*Round Off:* +₹${formatAmount(roundOffVal)}` : '') +
         `\n*GRAND TOTAL:* ₹${formatAmount(totalVal)}\n` +
         (billData.is_paid ? `*Payment:* ${(billData.payment_method || 'CASH').toUpperCase()}\n\n` : `\n`) +

@@ -8,6 +8,7 @@ import { PlusCircle, Table as TableIcon, LayoutGrid, Search, X, Hash, Trash2, Re
 import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
 import SwapModal from '../components/SwapModal';
+import SectionReorderButtons, { swapSectionOrderInTables } from '../components/SectionReorderButtons';
 import { syncTablesCancelAuth, clearTableCancelAuth } from '../utils/cancelAuthTracker';
 
 const Dashboard = () => {
@@ -50,6 +51,7 @@ const Dashboard = () => {
   const [timeRemainingStr, setTimeRemainingStr] = useState('');
   const [showCreateDropdown, setShowCreateDropdown] = useState(false);
   const [tableSearchQuery, setTableSearchQuery] = useState('');
+  const [reorderingSection, setReorderingSection] = useState(false);
 
   const tableCardSize = user?.tableCardSize || user?.table_card_size || (typeof window !== 'undefined' && localStorage.getItem('cfg_table_card_size')) || 'big';
   const isSmall = tableCardSize === 'small';
@@ -88,6 +90,31 @@ const Dashboard = () => {
     } catch (err) {
       console.error('Failed to assign menu to section:', err);
       toast.error('Failed to assign menu');
+    }
+  };
+
+  const handleMoveSection = async (floorName, direction) => {
+    const idx = floors.indexOf(floorName);
+    const targetIdx = direction === 'up' ? idx - 1 : idx + 1;
+    if (idx === -1 || targetIdx < 0 || targetIdx >= floors.length || reorderingSection) return;
+
+    const targetFloor = floors[targetIdx];
+    const previousTables = tables;
+    setTables((prev) => swapSectionOrderInTables(prev, floorName, targetFloor));
+    setReorderingSection(true);
+
+    try {
+      await api.post('/tables/sections/reorder', {
+        sectionName: floorName,
+        swapWithSection: targetFloor,
+        direction
+      });
+    } catch (err) {
+      console.error('Failed to reorder section:', err);
+      setTables(previousTables);
+      toast.error('Failed to save section order');
+    } finally {
+      setReorderingSection(false);
     }
   };
 
@@ -290,7 +317,10 @@ const Dashboard = () => {
     
     const loadingToast = toast.loading('Calculating sequence holes...');
     try {
-      const existingInFloor = new Set(tables.filter(t => t.floor === newTableFloor).map(t => parseInt(t.table_number)).filter(n => !isNaN(n)));
+      const floorToCreate = String(newTableFloor || '').trim();
+      if (!floorToCreate) return toast.error('Please enter or select a floor/section name', { id: loadingToast });
+
+      const existingInFloor = new Set(tables.filter(t => t.floor === floorToCreate).map(t => parseInt(t.table_number)).filter(n => !isNaN(n)));
       
       const newTableNumbers = [];
       let currentCheck = 1;
@@ -302,10 +332,12 @@ const Dashboard = () => {
         currentCheck++;
       }
       
-      await api.post('/tables/batch', { tableNumbers: newTableNumbers, floor: newTableFloor });
+      await api.post('/tables/batch', { tableNumbers: newTableNumbers, floor: floorToCreate });
       fetchTables();
       setAddTableOpen(false);
-      toast.success(`${count} tables added to ${newTableFloor}!`, { id: loadingToast });
+      setIsCustomFloor(false);
+      setCustomFloorName('');
+      toast.success(`${count} tables added to ${floorToCreate}!`, { id: loadingToast });
     } catch (err) {
       toast.error('Error adding tables', { id: loadingToast });
     }
@@ -449,17 +481,14 @@ const Dashboard = () => {
     return Array.from(new Set([...defaultFloors, ...floorsInTables]));
   }, [tables]);
 
-  const floorOrder = (name) => {
-    if (name.startsWith('Floor ')) return parseInt(name.replace('Floor ', '')) || 99;
-    if (name === 'Main Hall') return 100;
-    if (name === 'Party Hall') return 101;
-    if (name === 'Rooftop') return 102;
-    if (name === 'Garden') return 103;
-    if (name === 'Family Section') return 104;
-    return 200;
-  };
-
-  const floors = useMemo(() => Object.keys(groupedTables).sort((a, b) => floorOrder(a) - floorOrder(b)), [groupedTables]);
+  const floors = useMemo(() => {
+    const getSectionRank = (floorName) => {
+      const list = groupedTables[floorName] || [];
+      const orders = list.map(t => Number(t.section_order ?? t.id ?? 999999));
+      return orders.length > 0 ? Math.min(...orders) : 999999;
+    };
+    return Object.keys(groupedTables).sort((a, b) => getSectionRank(a) - getSectionRank(b));
+  }, [groupedTables]);
 
   if (loading) return (
     <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', minHeight: '400px' }}>
@@ -966,7 +995,15 @@ const Dashboard = () => {
              const tableCount = floorTables.length;
              return (
                <div key={floor} style={{ display: 'flex', flexDirection: 'column', gap: '24px' }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '16px', flexWrap: 'wrap' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '12px', flexWrap: 'wrap' }}>
+                     <SectionReorderButtons
+                       sectionName={floor}
+                       isFirst={floorIndex === 0}
+                       isLast={floorIndex === floors.length - 1}
+                       disabled={reorderingSection}
+                       onMoveUp={() => handleMoveSection(floor, 'up')}
+                       onMoveDown={() => handleMoveSection(floor, 'down')}
+                     />
                      <h2 style={{ fontSize: '18px', fontWeight: 900, color: 'var(--text-secondary)', letterSpacing: '0.05em', margin: 0, textTransform: 'uppercase' }}>{floor}</h2>
                      <div style={{ flex: 1, height: '2px', backgroundColor: 'var(--bg-border)', minWidth: '30px' }}></div>
                      {user?.multipleMenuEnabled && (

@@ -276,6 +276,14 @@ const syncSchema = async () => {
                 last_kot_printed_at TIMESTAMP,
                 cancelled_by VARCHAR(255),
                 created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            )`,
+            `CREATE TABLE IF NOT EXISTS table_sections (
+                id SERIAL PRIMARY KEY,
+                hotel_id INTEGER REFERENCES hotels(id) ON DELETE CASCADE,
+                section_name VARCHAR(100) NOT NULL,
+                sort_order INTEGER,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                UNIQUE (hotel_id, section_name)
             )`
         ];
 
@@ -394,6 +402,7 @@ const syncSchema = async () => {
             "ALTER TABLE bills ADD COLUMN IF NOT EXISTS cgst DECIMAL(10,2) DEFAULT 0",
             "ALTER TABLE bills ADD COLUMN IF NOT EXISTS sgst DECIMAL(10,2) DEFAULT 0",
             "ALTER TABLE bills ADD COLUMN IF NOT EXISTS round_off DECIMAL(10,2) DEFAULT 0",
+            "ALTER TABLE bills ADD COLUMN IF NOT EXISTS parcel_charges DECIMAL(10,2) DEFAULT 0",
             "ALTER TABLE bills ADD COLUMN IF NOT EXISTS notes TEXT DEFAULT ''",
             "ALTER TABLE bills ADD COLUMN IF NOT EXISTS cash_amount DECIMAL(10,2) DEFAULT 0",
             "ALTER TABLE bills ADD COLUMN IF NOT EXISTS online_amount DECIMAL(10,2) DEFAULT 0",
@@ -401,6 +410,8 @@ const syncSchema = async () => {
             "ALTER TABLE bills ADD COLUMN IF NOT EXISTS discount_amount DECIMAL(10,2) DEFAULT 0",
             "ALTER TABLE bills ADD COLUMN IF NOT EXISTS bill_number INTEGER",
             "ALTER TABLE bills ADD COLUMN IF NOT EXISTS is_printed BOOLEAN DEFAULT false",
+            "ALTER TABLE table_sections ADD COLUMN IF NOT EXISTS sort_order INTEGER",
+            "UPDATE table_sections SET sort_order = id WHERE sort_order IS NULL",
             "UPDATE bills SET cash_amount = final_amount WHERE (cash_amount IS NULL OR cash_amount = 0) AND (online_amount IS NULL OR online_amount = 0) AND LOWER(payment_method) = 'cash'",
             "UPDATE bills SET online_amount = final_amount WHERE (cash_amount IS NULL OR cash_amount = 0) AND (online_amount IS NULL OR online_amount = 0) AND LOWER(payment_method) IN ('upi', 'online', 'card')",
             "UPDATE bills SET online_amount = CASE WHEN final_amount <= 0 THEN 0 WHEN cash_amount > final_amount THEN 0 ELSE ROUND(final_amount - cash_amount, 2) END, cash_amount = CASE WHEN final_amount <= 0 THEN 0 WHEN cash_amount > final_amount THEN final_amount ELSE cash_amount END WHERE LOWER(payment_method) = 'partial' AND ROUND(COALESCE(cash_amount, 0) + COALESCE(online_amount, 0), 2) != ROUND(final_amount, 2)",
@@ -510,6 +521,16 @@ const syncSchema = async () => {
                     )
                 `);
                 db.sqliteDb.exec(`
+                    CREATE TABLE IF NOT EXISTS table_sections (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT,
+                        hotel_id INTEGER,
+                        section_name TEXT NOT NULL,
+                        sort_order INTEGER,
+                        created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+                        UNIQUE (hotel_id, section_name)
+                    )
+                `);
+                db.sqliteDb.exec(`
                     CREATE TABLE IF NOT EXISTS cancelled_order_items (
                         id INTEGER PRIMARY KEY AUTOINCREMENT,
                         hotel_id INTEGER,
@@ -616,6 +637,7 @@ const syncSchema = async () => {
                         ['cgst', 'NUMERIC DEFAULT 0'],
                         ['sgst', 'NUMERIC DEFAULT 0'],
                         ['round_off', 'NUMERIC DEFAULT 0'],
+                        ['parcel_charges', 'NUMERIC DEFAULT 0'],
                         ['final_amount', 'NUMERIC DEFAULT 0'],
                         ['discount_percentage', 'NUMERIC DEFAULT 0'],
                         ['discount_type', "TEXT DEFAULT 'percentage'"],
@@ -688,6 +710,9 @@ const syncSchema = async () => {
                     ],
                     cancelled_order_items: [
                         ['kot_printed_quantity', 'INTEGER DEFAULT 0']
+                    ],
+                    table_sections: [
+                        ['sort_order', 'INTEGER']
                     ]
                 };
 
@@ -767,6 +792,7 @@ const syncSchema = async () => {
                         UPDATE bills SET cgst = 0 WHERE cgst IS NULL;
                         UPDATE bills SET sgst = 0 WHERE sgst IS NULL;
                         UPDATE bills SET round_off = 0 WHERE round_off IS NULL;
+                        UPDATE bills SET parcel_charges = 0 WHERE parcel_charges IS NULL;
                         UPDATE bills SET discount_type = 'percentage' WHERE discount_type IS NULL;
                         UPDATE bills SET discount_amount = 0 WHERE discount_amount IS NULL;
                         UPDATE bills SET notes = '' WHERE notes IS NULL;
@@ -886,6 +912,25 @@ const syncSchema = async () => {
                 try {
                     db.sqliteDb.exec("UPDATE cancelled_order_items SET kot_printed_quantity = cancelled_quantity WHERE kot_printed_count > 0 AND (kot_printed_quantity IS NULL OR kot_printed_quantity = 0)");
                 } catch (_) {}
+                // Backfill table_sections in true initial table creation order (MIN(id))
+                try {
+                    const existingSections = db.sqliteDb.prepare(`
+                        SELECT hotel_id, COALESCE(NULLIF(floor, ''), 'Floor 1') as section_name
+                        FROM tables
+                        WHERE COALESCE(NULLIF(floor, ''), 'Floor 1') != 'Counter'
+                        GROUP BY hotel_id, COALESCE(NULLIF(floor, ''), 'Floor 1')
+                        ORDER BY MIN(id) ASC
+                    `).all();
+                    const insertSecStmt = db.sqliteDb.prepare(
+                        "INSERT OR IGNORE INTO table_sections (hotel_id, section_name) VALUES (?, ?)"
+                    );
+                    for (const sec of existingSections) {
+                        insertSecStmt.run(sec.hotel_id, sec.section_name);
+                    }
+                    db.sqliteDb.exec("UPDATE table_sections SET sort_order = id WHERE sort_order IS NULL");
+                } catch (secErr) {
+                    console.warn('[MIGRATION] Backfill table_sections note:', secErr.message);
+                }
             } catch (e) {
                 console.error('[MIGRATION] SQLite ensure column error:', e.message);
             }
