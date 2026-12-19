@@ -38,6 +38,7 @@ const initDB = async () => {
     console.log('Running migrations...');
     const queries = [
       "ALTER TABLE users ADD COLUMN IF NOT EXISTS role VARCHAR(20) DEFAULT 'owner'",
+      "ALTER TABLE users ADD COLUMN IF NOT EXISTS can_settle_bill BOOLEAN DEFAULT false",
       "ALTER TABLE hotels ADD COLUMN IF NOT EXISTS phone VARCHAR(20)",
       "ALTER TABLE hotels ADD COLUMN IF NOT EXISTS location TEXT",
       "ALTER TABLE hotels ADD COLUMN IF NOT EXISTS logo_url TEXT",

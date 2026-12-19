@@ -48,7 +48,8 @@ const Profile = () => {
     });
 
     const [staff, setStaff] = useState([]);
-    const [staffForm, setStaffForm] = useState({ name: '', email: '', password: '' });
+    const [staffForm, setStaffForm] = useState({ name: '', email: '', password: '', can_settle_bill: false });
+    const [updatingStaffPermId, setUpdatingStaffPermId] = useState(null);
     const [hiring, setHiring] = useState(false);
     const [showPass, setShowPass] = useState(false);
     const [loading, setLoading] = useState(false);
@@ -1071,14 +1072,37 @@ const Profile = () => {
         setHiring(true);
         const t = toast.loading('Onboarding staff member...');
         try {
-            await api.post('/hotel/waiters', staffForm);
+            await api.post('/hotel/waiters', {
+                ...staffForm,
+                can_settle_bill: Boolean(staffForm.can_settle_bill)
+            });
             toast.success(`${staffForm.name} added to waitstaff!`, { id: t });
-            setStaffForm({ name: '', email: '', password: '' });
+            setStaffForm({ name: '', email: '', password: '', can_settle_bill: false });
             fetchStaff();
         } catch (err) {
             toast.error(err.response?.data?.message || 'Hiring failed', { id: t });
         } finally {
             setHiring(false);
+        }
+    };
+
+    const toggleStaffSettleBillPermission = async (member) => {
+        const nextValue = !Boolean(member.can_settle_bill);
+        setUpdatingStaffPermId(member.id);
+        try {
+            const res = await api.put(`/hotel/waiters/${member.id}/settle-bill-permission`, {
+                can_settle_bill: nextValue
+            });
+            setStaff(prev => prev.map(s => (s.id === member.id ? { ...s, can_settle_bill: Boolean(res.data?.can_settle_bill) } : s)));
+            toast.success(
+                nextValue
+                    ? `Settle Bill enabled for ${member.name}`
+                    : `Settle Bill disabled for ${member.name}`
+            );
+        } catch (err) {
+            toast.error(err.response?.data?.message || 'Failed to update permission');
+        } finally {
+            setUpdatingStaffPermId(null);
         }
     };
 
@@ -2101,6 +2125,64 @@ const Profile = () => {
                                     <input required placeholder="Staff Name" value={staffForm.name} onChange={e => setStaffForm({...staffForm, name: e.target.value})} style={{padding: '10px 14px', borderRadius: '8px', backgroundColor: 'var(--bg-base)', border: '1px solid var(--bg-border)', color: 'var(--text-primary)' }} />
                                     <input required type="email" placeholder="Login Email" value={staffForm.email} onChange={e => setStaffForm({...staffForm, email: e.target.value})} style={{padding: '10px 14px', borderRadius: '8px', backgroundColor: 'var(--bg-base)', border: '1px solid var(--bg-border)', color: 'var(--text-primary)' }} />
                                     <input required type="password" placeholder="Initial Passcode" value={staffForm.password} onChange={e => setStaffForm({...staffForm, password: e.target.value})} style={{padding: '10px 14px', borderRadius: '8px', backgroundColor: 'var(--bg-base)', border: '1px solid var(--bg-border)', color: 'var(--text-primary)' }} />
+                                    <div
+                                        onClick={() => setStaffForm(prev => ({ ...prev, can_settle_bill: !prev.can_settle_bill }))}
+                                        style={{
+                                            display: 'flex',
+                                            alignItems: 'center',
+                                            justifyContent: 'space-between',
+                                            gap: '12px',
+                                            padding: '10px 12px',
+                                            borderRadius: '10px',
+                                            backgroundColor: 'var(--bg-card)',
+                                            border: `1px solid ${staffForm.can_settle_bill ? 'rgba(16, 185, 129, 0.45)' : 'var(--bg-border)'}`,
+                                            cursor: 'pointer',
+                                            userSelect: 'none'
+                                        }}
+                                    >
+                                        <div style={{ display: 'flex', flexDirection: 'column', gap: '2px', minWidth: 0 }}>
+                                            <span style={{ fontSize: '13px', fontWeight: 600, color: 'var(--text-primary)' }}>
+                                                Captain Settle Bill Permission
+                                            </span>
+                                            <span style={{ fontSize: '11px', color: 'var(--text-muted)', lineHeight: 1.35 }}>
+                                                {staffForm.can_settle_bill
+                                                    ? 'Allowed to settle, collect payment & print final bills.'
+                                                    : 'Disabled (default): KOT & Send to Kitchen only.'}
+                                            </span>
+                                        </div>
+                                        <button
+                                            type="button"
+                                            role="switch"
+                                            aria-checked={Boolean(staffForm.can_settle_bill)}
+                                            aria-label="Captain Settle Bill Permission"
+                                            onClick={(e) => {
+                                                e.stopPropagation();
+                                                setStaffForm(prev => ({ ...prev, can_settle_bill: !prev.can_settle_bill }));
+                                            }}
+                                            style={{
+                                                width: '44px',
+                                                height: '24px',
+                                                borderRadius: '999px',
+                                                border: 'none',
+                                                backgroundColor: staffForm.can_settle_bill ? '#10b981' : '#64748b',
+                                                position: 'relative',
+                                                cursor: 'pointer',
+                                                flexShrink: 0,
+                                                transition: 'background-color 0.2s ease'
+                                            }}
+                                        >
+                                            <span style={{
+                                                position: 'absolute',
+                                                top: '3px',
+                                                left: staffForm.can_settle_bill ? '23px' : '3px',
+                                                width: '18px',
+                                                height: '18px',
+                                                borderRadius: '50%',
+                                                backgroundColor: '#ffffff',
+                                                transition: 'left 0.2s ease'
+                                            }} />
+                                        </button>
+                                    </div>
                                     <button type="submit" disabled={hiring} style={{ backgroundColor: '#f59e0b', color: 'white', padding: '12px', borderRadius: '12px', fontWeight: 600, cursor: 'pointer', border: 'none' }}>Onboard Staff</button>
                                 </form>
                             </div>
@@ -2108,15 +2190,76 @@ const Profile = () => {
                                 {staff.length === 0 ? (
                                     <div style={{ padding: '24px', textAlign: 'center', color: 'var(--text-muted)', backgroundColor: 'var(--bg-base)', borderRadius: '12px', border: '2px dashed var(--bg-border)' }}>No active waitstaff protocol</div>
                                 ) : (
-                                    staff.map(s => (
-                                        <div key={s.id} style={{ padding: '12px 16px', backgroundColor: 'var(--bg-base)', borderRadius: '12px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', border: '1px solid rgba(255,255,255,0.03)' }}>
-                                            <div>
-                                                <div style={{color: 'var(--text-primary)', fontWeight: 600, fontSize: '15px' }}>{s.name}</div>
-                                                <div style={{ color: 'var(--text-muted)', fontSize: '13px' }}>{s.email}</div>
+                                    staff.map(s => {
+                                        const canSettle = Boolean(s.can_settle_bill);
+                                        const isUpdating = updatingStaffPermId === s.id;
+                                        return (
+                                            <div key={s.id} style={{ padding: '14px 16px', backgroundColor: 'var(--bg-base)', borderRadius: '12px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '12px', flexWrap: 'wrap', border: '1px solid var(--bg-border)' }}>
+                                                <div style={{ minWidth: 0, flex: '1 1 160px' }}>
+                                                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                                                        <span style={{ color: 'var(--text-primary)', fontWeight: 600, fontSize: '15px' }}>{s.name}</span>
+                                                        <span style={{
+                                                            fontSize: '10px',
+                                                            fontWeight: 700,
+                                                            padding: '2px 8px',
+                                                            borderRadius: '999px',
+                                                            backgroundColor: canSettle ? 'rgba(16, 185, 129, 0.14)' : 'rgba(100, 116, 139, 0.18)',
+                                                            color: canSettle ? '#10b981' : 'var(--text-muted)',
+                                                            border: `1px solid ${canSettle ? 'rgba(16, 185, 129, 0.35)' : 'var(--bg-border)'}`
+                                                        }}>
+                                                            {canSettle ? 'Settle Bill Enabled' : 'KOT Only'}
+                                                        </span>
+                                                    </div>
+                                                    <div style={{ color: 'var(--text-muted)', fontSize: '13px', marginTop: '2px' }}>{s.email}</div>
+                                                </div>
+                                                <div style={{ display: 'flex', alignItems: 'center', gap: '12px', flexShrink: 0 }}>
+                                                    <div
+                                                        onClick={() => !isUpdating && toggleStaffSettleBillPermission(s)}
+                                                        style={{ display: 'flex', alignItems: 'center', gap: '8px', cursor: isUpdating ? 'wait' : 'pointer', userSelect: 'none' }}
+                                                        title="Toggle Captain Settle Bill Permission"
+                                                    >
+                                                        <span style={{ fontSize: '11px', fontWeight: 600, color: 'var(--text-secondary)', whiteSpace: 'nowrap' }}>
+                                                            Captain Settle Bill
+                                                        </span>
+                                                        <button
+                                                            type="button"
+                                                            role="switch"
+                                                            disabled={isUpdating}
+                                                            aria-checked={canSettle}
+                                                            aria-label={`Captain Settle Bill Permission for ${s.name}`}
+                                                            onClick={(e) => {
+                                                                e.stopPropagation();
+                                                                toggleStaffSettleBillPermission(s);
+                                                            }}
+                                                            style={{
+                                                                width: '40px',
+                                                                height: '22px',
+                                                                borderRadius: '999px',
+                                                                border: 'none',
+                                                                backgroundColor: canSettle ? '#10b981' : '#64748b',
+                                                                position: 'relative',
+                                                                cursor: isUpdating ? 'wait' : 'pointer',
+                                                                opacity: isUpdating ? 0.6 : 1,
+                                                                transition: 'background-color 0.2s ease'
+                                                            }}
+                                                        >
+                                                            <span style={{
+                                                                position: 'absolute',
+                                                                top: '3px',
+                                                                left: canSettle ? '21px' : '3px',
+                                                                width: '16px',
+                                                                height: '16px',
+                                                                borderRadius: '50%',
+                                                                backgroundColor: '#ffffff',
+                                                                transition: 'left 0.2s ease'
+                                                            }} />
+                                                        </button>
+                                                    </div>
+                                                    <button onClick={() => removeStaff(s.id)} style={{ color: '#f43f5e', padding: '8px', background: 'none', border: 'none', cursor: 'pointer' }} title="Remove Staff"><Trash2 size={20} /></button>
+                                                </div>
                                             </div>
-                                            <button onClick={() => removeStaff(s.id)} style={{ color: '#f43f5e', padding: '12px', background: 'none', border: 'none', cursor: 'pointer' }}><Trash2 size={24} /></button>
-                                        </div>
-                                    ))
+                                        );
+                                    })
                                 )}
                             </div>
                         </div>

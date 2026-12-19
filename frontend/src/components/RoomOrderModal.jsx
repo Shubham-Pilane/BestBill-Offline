@@ -871,94 +871,110 @@ const RoomOrderModal = ({ room, onClose, onRefresh, initialMenu }) => {
 
       {showBill && billData && (
         <div className="bill-modal-overlay" style={{ position: 'fixed', inset: 0, backgroundColor: 'rgba(0,0,0,0.95)', zIndex: 2000, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '40px' }}>
-             <div style={{ width: '100%', maxWidth: '850px', height: '90vh', maxHeight: '90vh', minHeight: 0, backgroundColor: 'var(--bg-card)', borderRadius: '32px', overflow: 'hidden', display: 'flex', boxShadow: '0 50px 100px -20px rgba(0,0,0,0.5)', border: '1px solid var(--border-rgba-05)', position: 'relative' }}>
+             <div className="bill-container" style={{ width: '100%', maxWidth: '850px', height: '90vh', maxHeight: '90vh', minHeight: 0, backgroundColor: 'var(--bg-card)', borderRadius: '32px', overflow: 'hidden', display: 'flex', flexDirection: 'column', boxShadow: '0 50px 100px -20px rgba(0,0,0,0.5)', border: '1px solid var(--border-rgba-05)', position: 'relative' }}>
+               <div className="bill-topbar" style={{ padding: '12px 20px', borderBottom: '1px solid var(--border-rgba-05)', display: 'flex', alignItems: 'center', justifyContent: 'space-between', backgroundColor: 'var(--bg-card)', flexShrink: 0, zIndex: 20 }}>
+                 <div style={{ display: 'flex', alignItems: 'center', gap: '8px', minWidth: 0 }}>
+                   <Receipt size={16} color="#0ea5e9" style={{ flexShrink: 0 }} />
+                   <h3 style={{ fontSize: '15px', fontWeight: 900, color: 'var(--text-primary)', margin: 0, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>Settle Transaction</h3>
+                 </div>
+                 {!billData?.is_paid && !isSuccess && (
+                   <button
+                     type="button"
+                     onClick={rollbackBill}
+                     style={{ padding: '6px 14px', borderRadius: '16px', backgroundColor: 'var(--border-rgba-05)', border: '1px solid var(--bg-border)', color: 'var(--text-primary)', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer', fontSize: '12px', fontWeight: 800, letterSpacing: '0.02em', flexShrink: 0 }}
+                   >
+                     Back
+                   </button>
+                 )}
+               </div>
+               <div className="bill-body" style={{ flex: 1, minHeight: 0, display: 'flex', overflow: 'hidden', position: 'relative' }}>
                 <div 
                   ref={receiptScrollRef}
                   onScroll={checkReceiptScroll}
                   className="bill-preview-scroll"
-                  style={{ flex: 1, height: '100%', minHeight: 0, padding: '28px 36px', borderRight: '1px solid var(--border-rgba-05)', backgroundColor: billData?.is_paid ? '#10b981' : '#0f172a', overflowY: 'auto', position: 'relative', transition: 'all 0.6s', WebkitOverflowScrolling: 'touch' }}
+                  style={{ flex: 1, height: '100%', minHeight: 0, padding: '28px 36px', borderRight: '1px solid var(--bg-border)', backgroundColor: billData?.is_paid ? '#10b981' : 'var(--bg-card)', overflowY: 'auto', position: 'relative', transition: 'all 0.6s', WebkitOverflowScrolling: 'touch' }}
                 >
                  {isSuccess && (
                     <div style={{ position: 'absolute', inset: 0, backgroundColor: '#10b981', zIndex: 100, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', animation: 'fadeIn 0.3s ease-out' }}>
-                       <div style={{width: '120px', height: '120px', borderRadius: '50%', backgroundColor: 'var(--text-primary)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#10b981', marginBottom: '24px', boxShadow: '0 20px 40px rgba(0,0,0,0.1)', animation: 'scaleIn 0.5s cubic-bezier(0.34, 1.56, 0.64, 1)' }}>
+                       <div style={{width: '120px', height: '120px', borderRadius: '50%', backgroundColor: '#ffffff', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#10b981', marginBottom: '24px', boxShadow: '0 20px 40px rgba(0,0,0,0.1)', animation: 'scaleIn 0.5s cubic-bezier(0.34, 1.56, 0.64, 1)' }}>
                           <CheckCircle size={80} strokeWidth={3} />
                        </div>
-                       <h2 style={{fontSize: '32px', fontWeight: 1000, color: 'var(--text-primary)', margin: 0 }}>Transaction Complete</h2>
-                       <p style={{ fontSize: '16px', color: 'rgba(255,255,255,0.8)', marginTop: '8px', fontWeight: 800 }}>Redirecting...</p>
+                       <h2 style={{fontSize: '32px', fontWeight: 1000, color: '#ffffff', margin: 0 }}>Transaction Complete</h2>
+                       <p style={{ fontSize: '16px', color: 'rgba(255,255,255,0.9)', marginTop: '8px', fontWeight: 800 }}>Redirecting...</p>
                     </div>
                  )}
                  {!!billData?.is_paid && !isSuccess && (
                     <div style={{ position: 'absolute', top: '10%', left: '50%', transform: 'translateX(-50%)', zIndex: 10 }}>
-                       <div style={{backgroundColor: 'var(--text-primary)', padding: '24px', borderRadius: '50%', boxShadow: '0 20px 40px rgba(0,0,0,0.2)' }}><CheckCircle size={100} color="#10b981" /></div>
+                       <div style={{backgroundColor: '#ffffff', padding: '24px', borderRadius: '50%', boxShadow: '0 20px 40px rgba(0,0,0,0.2)' }}><CheckCircle size={100} color="#10b981" /></div>
                     </div>
                  )}
                  <div style={{ textAlign: 'center', marginBottom: '24px', opacity: billData?.is_paid ? 0.3 : 1 }}>
-                    <h1 style={{ margin: 0, fontWeight: 950, fontSize: '28px', color: 'white' }}>{(user?.hotel_name || 'BESTBILL').toUpperCase()}</h1>
-                    <div style={{ color: 'rgba(255,255,255,0.7)', fontWeight: 800, fontSize: '14px', marginTop: '4px' }}>{user?.hotel_location}</div>
+                    <h1 style={{ margin: 0, fontWeight: 950, fontSize: '28px', color: billData?.is_paid ? '#ffffff' : 'var(--text-primary)' }}>{(user?.hotel_name || 'BESTBILL').toUpperCase()}</h1>
+                    <div style={{ color: billData?.is_paid ? 'rgba(255,255,255,0.8)' : 'var(--text-secondary)', fontWeight: 800, fontSize: '14px', marginTop: '4px' }}>{user?.hotel_location}</div>
                  </div>
                  
-                 <div style={{ borderTop: '2px dashed var(--border-rgba-05)', borderBottom: '2px dashed var(--border-rgba-05)', padding: '16px 0', marginBottom: '24px' }}>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '14px', fontWeight: 900, color: 'white' }}>
+                 <div style={{ borderTop: billData?.is_paid ? '2px dashed rgba(255,255,255,0.35)' : '2px dashed var(--bg-border)', borderBottom: billData?.is_paid ? '2px dashed rgba(255,255,255,0.35)' : '2px dashed var(--bg-border)', padding: '16px 0', marginBottom: '24px' }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '14px', fontWeight: 900, color: billData?.is_paid ? '#ffffff' : 'var(--text-primary)' }}>
                        <span>ROOM NO: {room?.room_number}</span>
                        <span>BILL NO: #{billData?.bill_number || billData?.id}</span>
                     </div>
-                    <div style={{ fontSize: '13px', color: 'rgba(255,255,255,0.5)', fontWeight: 800 }}>GUEST: {room?.guest_name?.toUpperCase()}</div>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '12px', color: 'rgba(255,255,255,0.6)', fontWeight: 800, marginTop: '4px' }}>
+                    <div style={{ fontSize: '13px', color: billData?.is_paid ? 'rgba(255,255,255,0.75)' : 'var(--text-muted)', fontWeight: 800 }}>GUEST: {room?.guest_name?.toUpperCase()}</div>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '12px', color: billData?.is_paid ? 'rgba(255,255,255,0.75)' : 'var(--text-secondary)', fontWeight: 800, marginTop: '4px' }}>
                        <span>CHECK-IN: {room?.check_in_date ? formatDateDDMMYYYY(room.check_in_date, '') : ''}</span>
                        <span>CHECK-OUT: {room?.check_in_date ? formatDateDDMMYYYY(new Date(new Date(room.check_in_date).getTime() + (room.booking_days || 1) * 86400000), '') : ''}</span>
                     </div>
                  </div>
 
                  <div style={{ marginBottom: '24px' }}>
-                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 80px 100px', borderBottom: '1px dashed var(--border-rgba-05)', paddingBottom: '8px', marginBottom: '12px', fontSize: '12px', fontWeight: 900, color: 'rgba(255,255,255,0.7)' }}>
+                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 80px 100px', borderBottom: billData?.is_paid ? '1px dashed rgba(255,255,255,0.3)' : '1px dashed var(--bg-border)', paddingBottom: '8px', marginBottom: '12px', fontSize: '12px', fontWeight: 900, color: billData?.is_paid ? 'rgba(255,255,255,0.8)' : 'var(--text-muted)' }}>
                        <span>Service / Item</span><span style={{ textAlign: 'right' }}>Qty</span><span style={{ textAlign: 'right' }}>Total</span>
                     </div>
-                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 80px 100px', fontSize: '15px', fontWeight: 800, marginBottom: '8px', color: 'white' }}>
+                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 80px 100px', fontSize: '15px', fontWeight: 800, marginBottom: '8px', color: billData?.is_paid ? '#ffffff' : 'var(--text-primary)' }}>
                        <span>Room Charge ({room?.booking_days} Days)</span><span style={{ textAlign: 'right' }}>1</span><span style={{ textAlign: 'right' }}>₹{billData?.room_charge}</span>
                     </div>
                     {(billData?.items || []).map((i, idx) => (
-                       <div key={idx} style={{ display: 'grid', gridTemplateColumns: '1fr 80px 100px', fontSize: '15px', fontWeight: 800, marginBottom: '8px', color: 'white' }}>
+                       <div key={idx} style={{ display: 'grid', gridTemplateColumns: '1fr 80px 100px', fontSize: '15px', fontWeight: 800, marginBottom: '8px', color: billData?.is_paid ? '#ffffff' : 'var(--text-primary)' }}>
                           <span>{i?.name}</span><span style={{ textAlign: 'right' }}>{i?.quantity}</span><span style={{ textAlign: 'right' }}>₹{(i?.price * i?.quantity).toFixed(2)}</span>
                        </div>
                     ))}
                  </div>
 
-                 <div style={{ borderTop: '1px dashed var(--border-rgba-05)', paddingTop: '16px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '15px', fontWeight: 800, color: 'rgba(255,255,255,0.8)' }}>
+                 <div style={{ borderTop: billData?.is_paid ? '1px dashed rgba(255,255,255,0.3)' : '1px dashed var(--bg-border)', paddingTop: '16px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '15px', fontWeight: 800, color: billData?.is_paid ? 'rgba(255,255,255,0.9)' : 'var(--text-secondary)' }}>
                         <span>Subtotal</span>
                         <span>₹{parseFloat(billData?.subtotal || 0).toFixed(2)}</span>
                     </div>
                     {parseFloat(billData?.gst || 0) > 0 && (
-                        <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '15px', fontWeight: 800, color: 'rgba(255,255,255,0.8)' }}>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '15px', fontWeight: 800, color: billData?.is_paid ? 'rgba(255,255,255,0.9)' : 'var(--text-secondary)' }}>
                             <span>GST {billData?.gst_percentage ? `(${billData.gst_percentage}%)` : ''}</span>
                             <span>₹{parseFloat(billData?.gst || 0).toFixed(2)}</span>
                         </div>
                     )}
                     {parseFloat(billData?.cgst || 0) > 0 && (
-                        <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '15px', fontWeight: 800, color: 'rgba(255,255,255,0.8)' }}>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '15px', fontWeight: 800, color: billData?.is_paid ? 'rgba(255,255,255,0.9)' : 'var(--text-secondary)' }}>
                             <span>CGST {billData?.cgst_percentage ? `(${billData.cgst_percentage}%)` : ''}</span>
                             <span>₹{parseFloat(billData?.cgst || 0).toFixed(2)}</span>
                         </div>
                     )}
                     {parseFloat(billData?.sgst || 0) > 0 && (
-                        <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '15px', fontWeight: 800, color: 'rgba(255,255,255,0.8)' }}>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '15px', fontWeight: 800, color: billData?.is_paid ? 'rgba(255,255,255,0.9)' : 'var(--text-secondary)' }}>
                             <span>SGST {billData?.sgst_percentage ? `(${billData.sgst_percentage}%)` : ''}</span>
                             <span>₹{parseFloat(billData?.sgst || 0).toFixed(2)}</span>
                         </div>
                     )}
                     {parseFloat(billData?.discount_amount || 0) > 0 && (
-                        <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '15px', fontWeight: 800, color: '#f87171' }}>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '15px', fontWeight: 800, color: '#ef4444' }}>
                             <span>DISCOUNT {billData?.discount_percentage ? `(${billData.discount_percentage}%)` : ''}</span>
                             <span>-₹{parseFloat(billData?.discount_amount || 0).toFixed(2)}</span>
                         </div>
                     )}
                     {parseFloat(billData?.round_off || 0) > 0 && (
-                        <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '15px', fontWeight: 800, color: '#38bdf8' }}>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '15px', fontWeight: 800, color: '#0284c7' }}>
                             <span>ROUND OFF</span>
                             <span>+₹{parseFloat(billData?.round_off || 0).toFixed(2)}</span>
                         </div>
                     )}
-                    <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '42px', fontWeight: 1000, color: '#10b981', borderTop: '4px double var(--border-rgba-05)', marginTop: '12px', paddingTop: '12px' }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '42px', fontWeight: 1000, color: billData?.is_paid ? '#ffffff' : '#10b981', borderTop: billData?.is_paid ? '4px double rgba(255,255,255,0.4)' : '4px double var(--bg-border)', marginTop: '12px', paddingTop: '12px' }}>
                         <span>TOTAL</span>
                         <span>₹{parseFloat(billData?.final_amount || 0).toFixed(2)}</span>
                     </div>
@@ -970,7 +986,7 @@ const RoomOrderModal = ({ room, onClose, onRefresh, initialMenu }) => {
                        const btn = document.querySelector('.btn-modify-invoice');
                        if (btn) btn.scrollIntoView({ behavior: 'smooth' });
                      }}
-                     style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#94a3b8', margin: '20px 0 10px 0', cursor: 'pointer', opacity: canScrollReceiptDown ? 0 : 0.85, transition: 'opacity 0.2s' }}
+                     style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--text-muted)', margin: '20px 0 10px 0', cursor: 'pointer', opacity: canScrollReceiptDown ? 0 : 0.85, transition: 'opacity 0.2s' }}
                      title="Scroll down to Modify Invoice"
                    >
                      <ChevronsDown size={28} style={{ animation: 'bounce 1.5s infinite' }} />
@@ -978,7 +994,7 @@ const RoomOrderModal = ({ room, onClose, onRefresh, initialMenu }) => {
                  )}
 
                  {!billData?.is_paid && (
-                   <button onClick={rollbackBill} className="btn-modify-invoice" style={{ width: '100%', marginTop: '16px', padding: '16px', borderRadius: '18px', border: '1px solid #475569', backgroundColor: '#334155', color: 'white', fontWeight: 900, cursor: 'pointer', boxShadow: '0 4px 12px rgba(0, 0, 0, 0.2)', transition: 'background-color 0.2s' }}>MODIFY INVOICE</button>
+                   <button onClick={rollbackBill} className="btn-modify-invoice" style={{ width: '100%', marginTop: '16px', padding: '14px', borderRadius: '14px', border: '1px solid var(--bg-border)', backgroundColor: 'var(--bg-base)', color: 'var(--text-primary)', fontWeight: 800, cursor: 'pointer', boxShadow: '0 2px 8px rgba(0, 0, 0, 0.08)', transition: 'background-color 0.2s' }}>MODIFY INVOICE</button>
                  )}
               </div>
 
@@ -993,7 +1009,7 @@ const RoomOrderModal = ({ room, onClose, onRefresh, initialMenu }) => {
                     left: 'calc((100% - 380px) / 2)',
                     transform: 'translateX(-50%)',
                     zIndex: 100,
-                    backgroundColor: 'rgba(15, 23, 42, 0.85)',
+                    backgroundColor: 'var(--bg-card)',
                     border: '1px solid rgba(56, 189, 248, 0.45)',
                     borderRadius: '50%',
                     width: '44px',
@@ -1087,6 +1103,7 @@ const RoomOrderModal = ({ room, onClose, onRefresh, initialMenu }) => {
                     )}
                  </div>
               </div>
+             </div>
            </div>
         </div>
       )}

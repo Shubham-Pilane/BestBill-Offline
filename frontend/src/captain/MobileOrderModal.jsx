@@ -13,8 +13,8 @@ import { formatDateTimeDDMMYYYY } from '../utils/dateFormat';
 // import { onUpdate } from '../services/socketService'; // Removed for PWA
 
 const MobileOrderModal = ({ table, onClose, initialMenu, allTables: passedTables }) => {
-  const { user } = useAuth();
-  const { menuLanguage } = useLanguage();
+  const { user, updateUser } = useAuth();
+  const { menuLanguage, t } = useLanguage();
   const resolvedMenuLang = getMenuLanguage(user, menuLanguage);
   const isMenuMarathi = resolvedMenuLang === 'mr';
   const targetMenuNumber = user?.multipleMenuEnabled ? (table?.menu_number || 1) : 1;
@@ -28,19 +28,26 @@ const MobileOrderModal = ({ table, onClose, initialMenu, allTables: passedTables
 
   const [showCancelConfirmModal, setShowCancelConfirmModal] = useState(false);
   const [cancellationReason, setCancellationReason] = useState('');
+  const [cancellingOrder, setCancellingOrder] = useState(false);
 
   const handleConfirmCancelOrder = async () => {
+    if (cancellingOrder) return;
+    setCancellingOrder(true);
     try {
       await api.post(`/tables/${table.id}/clear-order`, {
         reason: cancellationReason || 'Order Cancelled',
         items: orderItems
       });
       setOrderItems([]);
-      toast.success('Order cancelled and table cleared!');
+      setCancellationReason('');
       setShowCancelConfirmModal(false);
+      setIsMobileCartOpen(false);
+      toast.success('Order cancelled and table cleared!');
       onClose();
     } catch (err) {
       toast.error(err.response?.data?.message || 'Failed to cancel order');
+    } finally {
+      setCancellingOrder(false);
     }
   };
   const [totalPages, setTotalPages] = useState(1);
@@ -182,9 +189,75 @@ const MobileOrderModal = ({ table, onClose, initialMenu, allTables: passedTables
   const isOnlineCounter = String(table?.table_number || table?.id || '').toLowerCase().includes('online');
   const isTokenCounter = String(table?.table_number || table?.id || '').toLowerCase().includes('token');
   const isParcelCounter = table?.table_number === 'Parcel Counter';
-  const cancelOrdersEnabled = user?.cancelOrdersEnabled === true;
+  const [cancelOrdersEnabled, setCancelOrdersEnabled] = useState(user?.cancelOrdersEnabled === true);
+  const [canSettleBill, setCanSettleBill] = useState(user?.role !== 'waiter' || Boolean(user?.can_settle_bill));
   const isWaiterAccessEnabled = user?.role === 'waiter' || user?.waiterModuleEnabled || localStorage.getItem('cfg_waiter_module') === 'true';
   const showKotButton = !isTokenCounter;
+
+  const handleSettleBillForbidden = (err) => {
+    if (err?.response?.status === 403 && err?.response?.data?.code === 'SETTLE_BILL_FORBIDDEN') {
+      setCanSettleBill(false);
+      setShowBill(false);
+      setBillData(null);
+      updateUser?.({ can_settle_bill: false });
+      toast.error(err.response?.data?.message || 'Settle Bill permission has been disabled by the owner.');
+      return true;
+    }
+    return false;
+  };
+
+  useEffect(() => {
+    let active = true;
+    const syncPermissions = async () => {
+      try {
+        const [profRes, cancelRes] = await Promise.allSettled([
+          api.get('/profile'),
+          api.get('/hotel/cancel-orders-status')
+        ]);
+        if (!active) return;
+        if (profRes.status === 'fulfilled' && profRes.value?.data?.user) {
+          const prof = profRes.value.data.user;
+          const allowed = prof.role !== 'waiter' || Boolean(prof.can_settle_bill);
+          setCanSettleBill(allowed);
+          if (!allowed) {
+            setShowBill(false);
+            setBillData(null);
+          }
+          if (typeof prof.cancelOrdersEnabled === 'boolean') {
+            setCancelOrdersEnabled(prof.cancelOrdersEnabled);
+          }
+          updateUser?.({
+            can_settle_bill: prof.role === 'owner' ? true : Boolean(prof.can_settle_bill),
+            cancelOrdersEnabled: prof.cancelOrdersEnabled,
+            whatsAppBillingEnabled: prof.whatsAppBillingEnabled
+          });
+        }
+        if (cancelRes.status === 'fulfilled') {
+          setCancelOrdersEnabled(!!cancelRes.value?.data?.cancelOrdersEnabled);
+        }
+      } catch (_) {}
+    };
+    syncPermissions();
+
+    const handlePermissionEvent = (e) => {
+      const payload = e?.detail;
+      if (user?.role === 'waiter' && (!payload?.userId || Number(payload.userId) === Number(user?.id))) {
+        const allowed = Boolean(payload?.can_settle_bill);
+        setCanSettleBill(allowed);
+        if (!allowed) {
+          setShowBill(false);
+          setBillData(null);
+          toast.error('Settle Bill permission has been disabled by the owner.');
+        }
+      }
+    };
+    window.addEventListener('bestbill-staff-permission-updated', handlePermissionEvent);
+    return () => {
+      active = false;
+      window.removeEventListener('bestbill-staff-permission-updated', handlePermissionEvent);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [user?.id, user?.role]);
 
   useEffect(() => {
     const handleResize = () => setIsMobile(window.innerWidth < 768);
@@ -527,6 +600,10 @@ const MobileOrderModal = ({ table, onClose, initialMenu, allTables: passedTables
   };
 
   const generateBill = async () => {
+    if (!canSettleBill) {
+      toast.error('Settle Bill permission is disabled for your account.');
+      return;
+    }
     try {
       const res = await api.post(`/tables/${table.id}/bill`, { 
         discount_percentage: mobileCalculations.discPct,
@@ -536,6 +613,7 @@ const MobileOrderModal = ({ table, onClose, initialMenu, allTables: passedTables
         notes: kitchenNotes 
       });
       setBillData(res.data);
+      setIsMobileCartOpen(false);
       setShowBill(true);
       toast.success('Bill finalized!', {
         icon: '🧾',
@@ -549,6 +627,7 @@ const MobileOrderModal = ({ table, onClose, initialMenu, allTables: passedTables
         }
       });
     } catch (err) {
+      if (handleSettleBillForbidden(err)) return;
       toast.error(err.response?.data?.message || 'Billing failed');
     }
   };
@@ -595,6 +674,7 @@ const MobileOrderModal = ({ table, onClose, initialMenu, allTables: passedTables
       });
       toast.success('Token ticket sent to printer!');
     } catch (err) {
+      if (handleSettleBillForbidden(err)) return;
       console.error('Token print failed:', err);
       toast.error(err.response?.data?.message || 'Token print failed');
     }
@@ -602,6 +682,10 @@ const MobileOrderModal = ({ table, onClose, initialMenu, allTables: passedTables
 
   const printBill = async () => {
     if (!billData) return;
+    if (!canSettleBill) {
+      toast.error('Settle Bill permission is disabled for your account.');
+      return;
+    }
     if (selectedPaymentMethod === 'partial' && !validatePartialPayment()) return;
     try {
       const cashVal = selectedPaymentMethod === 'partial' ? parseFloat(partialCashAmount || 0) : undefined;
@@ -611,26 +695,23 @@ const MobileOrderModal = ({ table, onClose, initialMenu, allTables: passedTables
         cash_amount: cashVal,
         online_amount: onlineVal
       });
-      toast.success('Bill finalized!');
+      toast.success('Sent to printer successfully!');
       if (!billData.is_paid) {
         await confirmPayment(selectedPaymentMethod);
       }
     } catch (err) {
+      if (handleSettleBillForbidden(err)) return;
       console.error('Print failed:', err);
-      try {
-        if (!billData.is_paid) {
-          await confirmPayment(selectedPaymentMethod);
-        } else {
-          toast.success('Bill finalized!');
-        }
-      } catch (confirmErr) {
-        toast.error(confirmErr.response?.data?.message || 'Settlement failed');
-      }
+      toast.error(err.response?.data?.message || 'Print failed');
     }
   };
 
   const settleWithoutPrint = async () => {
     if (!billData) return;
+    if (!canSettleBill) {
+      toast.error('Settle Bill permission is disabled for your account.');
+      return;
+    }
     if (selectedPaymentMethod === 'partial' && !validatePartialPayment()) return;
     try {
       if (!billData.is_paid) {
@@ -639,6 +720,7 @@ const MobileOrderModal = ({ table, onClose, initialMenu, allTables: passedTables
         toast.success('Transaction settled!');
       }
     } catch (err) {
+      if (handleSettleBillForbidden(err)) return;
       console.error('Settlement failed:', err);
       toast.error(err.response?.data?.message || 'Settlement failed');
     }
@@ -652,7 +734,8 @@ const MobileOrderModal = ({ table, onClose, initialMenu, allTables: passedTables
       setBillData(null);
       toast.success('Bill cancelled. Returning to order.');
     } catch (err) {
-      toast.error('Rollback failed');
+      if (handleSettleBillForbidden(err)) return;
+      toast.error(err.response?.data?.message || 'Rollback failed');
     }
   };
 
@@ -719,6 +802,7 @@ const MobileOrderModal = ({ table, onClose, initialMenu, allTables: passedTables
           onClose();
        }, 1800);
     } catch (err) {
+       if (handleSettleBillForbidden(err)) return;
        toast.error(err.response?.data?.message || 'Payment verification failed');
     }
   };
@@ -735,6 +819,7 @@ const MobileOrderModal = ({ table, onClose, initialMenu, allTables: passedTables
       });
       toast.success(`Invoice dispatched via ${method.toUpperCase()}!`);
     } catch (err) {
+      if (handleSettleBillForbidden(err)) return;
       toast.error(err.response?.data?.message || 'Transmission failed');
     }
   };
@@ -1603,6 +1688,17 @@ const MobileOrderModal = ({ table, onClose, initialMenu, allTables: passedTables
                     PRINT KOT
                   </button>
 
+                  {canSettleBill && (
+                    <button
+                      type="button"
+                      disabled={orderItems.length === 0}
+                      onClick={generateBill}
+                      style={{ width: '100%', padding: '14px', borderRadius: '12px', backgroundColor: '#0ea5e9', color: '#ffffff', border: 'none', fontWeight: 900, fontSize: '14px', cursor: orderItems.length === 0 ? 'not-allowed' : 'pointer', opacity: orderItems.length === 0 ? 0.5 : 1, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px', boxShadow: '0 4px 12px rgba(14, 165, 233, 0.25)' }}
+                    >
+                      <Receipt size={16} /> SETTLE BILL
+                    </button>
+                  )}
+
                   {(cancelOrdersEnabled && (table.active_order_id || orderItems.length > 0)) && (
                     <button 
                       type="button" 
@@ -1949,6 +2045,34 @@ const MobileOrderModal = ({ table, onClose, initialMenu, allTables: passedTables
                     PRINT KOT
                   </button>
 
+                  {canSettleBill && (
+                    <button
+                      type="button"
+                      disabled={orderItems.length === 0}
+                      onClick={generateBill}
+                      style={{
+                        width: '100%',
+                        padding: '14px',
+                        borderRadius: '14px',
+                        backgroundColor: '#0ea5e9',
+                        color: '#ffffff',
+                        border: 'none',
+                        fontWeight: 900,
+                        fontSize: '14px',
+                        cursor: orderItems.length === 0 ? 'not-allowed' : 'pointer',
+                        opacity: orderItems.length === 0 ? 0.3 : 1,
+                        transition: '0.2s',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        gap: '8px',
+                        boxShadow: '0 4px 12px rgba(14, 165, 233, 0.25)'
+                      }}
+                    >
+                      <Receipt size={16} /> SETTLE BILL
+                    </button>
+                  )}
+
                 {(cancelOrdersEnabled && (table.active_order_id || orderItems.length > 0)) && (
                   <button 
                     type="button" 
@@ -1981,8 +2105,24 @@ const MobileOrderModal = ({ table, onClose, initialMenu, allTables: passedTables
 
       {/* Bill & Settlement Modal */}
       {showBill && billData && (
-        <div className="bill-modal-overlay" style={{ position: 'fixed', inset: 0, backgroundColor: 'rgba(0,0,0,0.85)', zIndex: 2000, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '16px', backdropFilter: 'blur(10px)' }}>
-          <div className="bill-container" style={{ width: '100%', maxWidth: '850px', height: '90vh', maxHeight: '90vh', minHeight: 0, backgroundColor: 'var(--bg-card)', borderRadius: '32px', overflow: 'hidden', display: 'flex', flexDirection: isMobile ? 'column' : 'row', boxShadow: '0 50px 100px -20px rgba(0,0,0,0.8)', border: '1px solid var(--border-color)', position: 'relative' }}>
+        <div className="bill-modal-overlay" style={{ position: 'fixed', inset: 0, backgroundColor: 'rgba(0,0,0,0.85)', zIndex: 1000000, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '16px', backdropFilter: 'blur(10px)' }}>
+          <div className="bill-container" style={{ width: '100%', maxWidth: '850px', height: '90vh', maxHeight: '90vh', minHeight: 0, backgroundColor: 'var(--bg-card)', borderRadius: '32px', overflow: 'hidden', display: 'flex', flexDirection: 'column', boxShadow: '0 50px 100px -20px rgba(0,0,0,0.8)', border: '1px solid var(--border-color)', position: 'relative' }}>
+            <div className="bill-topbar" style={{ padding: '12px 16px', borderBottom: '1px solid var(--border-color)', display: 'flex', alignItems: 'center', justifyContent: 'space-between', backgroundColor: 'var(--bg-card)', flexShrink: 0, zIndex: 20 }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px', minWidth: 0 }}>
+                <Receipt size={16} color="#0ea5e9" style={{ flexShrink: 0 }} />
+                <h3 style={{ fontSize: '15px', fontWeight: 900, color: 'var(--text-primary)', margin: 0, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>Settle Transaction</h3>
+              </div>
+              {!billData.is_paid && !isSuccess && (
+                <button
+                  type="button"
+                  onClick={rollbackBill}
+                  style={{ padding: '6px 12px', borderRadius: '16px', backgroundColor: 'var(--border-rgba-05)', border: '1px solid var(--border-color)', color: 'var(--text-primary)', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer', fontSize: '12px', fontWeight: 800, letterSpacing: '0.02em', flexShrink: 0 }}
+                >
+                  Back
+                </button>
+              )}
+            </div>
+            <div className="bill-body" style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: isMobile ? 'column' : 'row', overflow: 'hidden', position: 'relative' }}>
              <div 
                ref={receiptScrollRef}
                onScroll={checkReceiptScroll}
@@ -2731,24 +2871,30 @@ const MobileOrderModal = ({ table, onClose, initialMenu, allTables: passedTables
                        )}
                      </div>
                   ) : (
-                     <div style={{ display: 'flex', gap: '10px' }}>
-                        <button onClick={printBill} style={{ flex: 1, padding: '14px', borderRadius: '14px', backgroundColor: '#3b82f6', color: '#ffffff', border: 'none', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px', fontWeight: '800', fontSize: '13px' }}>
+                     <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
+                        <button onClick={printBill} style={{ flex: 1, minWidth: '100px', padding: '14px', borderRadius: '14px', backgroundColor: '#3b82f6', color: '#ffffff', border: 'none', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px', fontWeight: '800', fontSize: '13px' }}>
                            <Printer size={16} /> {!billData.is_paid ? 'Print' : 'Re-Print'}
                         </button>
+                        {!billData.is_paid && selectedPaymentMethod !== 'credit' && (
+                          <button onClick={settleWithoutPrint} style={{ flex: 1, minWidth: '100px', padding: '14px', borderRadius: '14px', backgroundColor: '#10b981', color: '#ffffff', border: 'none', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px', fontWeight: '800', fontSize: '13px' }}>
+                             <CheckCircle size={16} /> Settle Only
+                          </button>
+                        )}
                         {user?.whatsAppBillingEnabled && selectedPaymentMethod !== 'credit' && (
-                          <button onClick={shareViaWhatsApp} style={{ flex: 1, padding: '14px', borderRadius: '14px', backgroundColor: '#22c55e', color: '#ffffff', border: 'none', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px', fontWeight: '800', fontSize: '13px' }}>
+                          <button onClick={shareViaWhatsApp} style={{ flex: 1, minWidth: '100px', padding: '14px', borderRadius: '14px', backgroundColor: '#22c55e', color: '#ffffff', border: 'none', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px', fontWeight: '800', fontSize: '13px' }}>
                              <MessageCircle size={16} /> WhatsApp
                           </button>
                         )}
                      </div>
                   )}
               </div>
+            </div>
           </div>
         </div>
       )}
       {/* Cancel Order Confirmation Modal */}
       {showCancelConfirmModal && (
-        <div style={{ position: 'fixed', inset: 0, backgroundColor: 'rgba(0,0,0,0.85)', zIndex: 4000, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '20px', backdropFilter: 'blur(8px)' }}>
+        <div style={{ position: 'fixed', inset: 0, backgroundColor: 'rgba(0,0,0,0.85)', zIndex: 1000010, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '20px', backdropFilter: 'blur(8px)' }}>
           <div style={{ width: '100%', maxWidth: '440px', backgroundColor: 'var(--bg-card)', borderRadius: '24px', padding: '28px', border: '1px solid var(--bg-border)', display: 'flex', flexDirection: 'column', gap: '20px' }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: '14px' }}>
               <div style={{ width: '48px', height: '48px', borderRadius: '16px', backgroundColor: 'rgba(239, 68, 68, 0.15)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#f43f5e', border: '1px solid rgba(239, 68, 68, 0.3)' }}>
@@ -2778,17 +2924,19 @@ const MobileOrderModal = ({ table, onClose, initialMenu, allTables: passedTables
             <div style={{ display: 'flex', gap: '12px' }}>
               <button 
                 type="button" 
+                disabled={cancellingOrder}
                 onClick={() => setShowCancelConfirmModal(false)}
-                style={{ flex: 1, padding: '12px', borderRadius: '12px', backgroundColor: 'var(--bg-base)', border: '1px solid var(--bg-border)', color: 'var(--text-primary)', fontWeight: 800, cursor: 'pointer', fontSize: '13px' }}
+                style={{ flex: 1, padding: '12px', borderRadius: '12px', backgroundColor: 'var(--bg-base)', border: '1px solid var(--bg-border)', color: 'var(--text-primary)', fontWeight: 800, cursor: cancellingOrder ? 'wait' : 'pointer', fontSize: '13px', opacity: cancellingOrder ? 0.6 : 1 }}
               >
                 Keep Order
               </button>
               <button 
                 type="button" 
+                disabled={cancellingOrder}
                 onClick={handleConfirmCancelOrder}
-                style={{ flex: 1, padding: '12px', borderRadius: '12px', backgroundColor: '#f43f5e', border: 'none', color: '#ffffff', fontWeight: 900, cursor: 'pointer', fontSize: '13px', boxShadow: '0 4px 12px rgba(244, 63, 94, 0.3)' }}
+                style={{ flex: 1, padding: '12px', borderRadius: '12px', backgroundColor: '#f43f5e', border: 'none', color: '#ffffff', fontWeight: 900, cursor: cancellingOrder ? 'wait' : 'pointer', fontSize: '13px', opacity: cancellingOrder ? 0.7 : 1, boxShadow: '0 4px 12px rgba(244, 63, 94, 0.3)' }}
               >
-                Yes, Cancel Order
+                {cancellingOrder ? 'Cancelling...' : 'Yes, Cancel Order'}
               </button>
             </div>
           </div>
@@ -2796,7 +2944,7 @@ const MobileOrderModal = ({ table, onClose, initialMenu, allTables: passedTables
       )}
       {/* Custom Delete Partner Modal */}
       {partnerToDelete && (
-        <div style={{ position: 'fixed', inset: 0, backgroundColor: 'rgba(0, 0, 0, 0.8)', backdropFilter: 'blur(8px)', zIndex: 10000, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '16px' }}>
+        <div style={{ position: 'fixed', inset: 0, backgroundColor: 'rgba(0, 0, 0, 0.8)', backdropFilter: 'blur(8px)', zIndex: 1000020, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '16px' }}>
           <div style={{ backgroundColor: 'var(--bg-card)', border: '1px solid var(--border-color)', borderRadius: '24px', padding: '24px', maxWidth: '400px', width: '100%', boxShadow: '0 25px 50px -12px rgba(0, 0, 0, 0.5)', textAlign: 'center' }}>
             <div style={{ width: '48px', height: '48px', borderRadius: '50%', backgroundColor: 'rgba(239, 68, 68, 0.15)', color: '#ef4444', display: 'flex', alignItems: 'center', justifyContent: 'center', margin: '0 auto 16px' }}>
               <Trash2 size={24} />
@@ -2834,7 +2982,7 @@ const MobileOrderModal = ({ table, onClose, initialMenu, allTables: passedTables
 
       {/* Custom Rename Partner Modal */}
       {partnerToRename && (
-        <div style={{ position: 'fixed', inset: 0, backgroundColor: 'rgba(0, 0, 0, 0.8)', backdropFilter: 'blur(8px)', zIndex: 10000, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '16px' }}>
+        <div style={{ position: 'fixed', inset: 0, backgroundColor: 'rgba(0, 0, 0, 0.8)', backdropFilter: 'blur(8px)', zIndex: 1000020, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '16px' }}>
           <div style={{ backgroundColor: 'var(--bg-card)', border: '1px solid var(--border-color)', borderRadius: '24px', padding: '24px', maxWidth: '400px', width: '100%', boxShadow: '0 25px 50px -12px rgba(0, 0, 0, 0.5)' }}>
             <div style={{ width: '48px', height: '48px', borderRadius: '50%', backgroundColor: 'rgba(168, 85, 247, 0.15)', color: '#a855f7', display: 'flex', alignItems: 'center', justifyContent: 'center', margin: '0 auto 16px' }}>
               <Edit2 size={24} />

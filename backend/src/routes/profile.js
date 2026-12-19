@@ -24,13 +24,24 @@ router.get('/', authenticateToken, async (req, res) => {
   const userId = req.user.id;
   try {
     const result = await db.query(
-      'SELECT u.id, u.name, u.email, u.role, u.app_language, COALESCE(u.menu_language, u.app_language, \'en\') as menu_language, (u.menu_language IS NOT NULL) as has_custom_menu_language, u.print_lang_kot, u.print_lang_bill, COALESCE(h.id, h2.id) as hotel_id, COALESCE(h.name, h2.name) as hotel_name, COALESCE(h.upi_id, h2.upi_id) as upi_id, COALESCE(h.printer_size, h2.printer_size) as printer_size, COALESCE(h.fssai_number, h2.fssai_number) as fssai_number, COALESCE(h.location, h2.location) as hotel_location, COALESCE(h.phone, h2.phone) as hotel_phone, COALESCE(h.gst_percentage, h2.gst_percentage) as gst_percentage, COALESCE(h.cgst_percentage, h2.cgst_percentage) as cgst_percentage, COALESCE(h.sgst_percentage, h2.sgst_percentage) as sgst_percentage FROM users u LEFT JOIN hotels h ON u.hotel_id = h.id LEFT JOIN hotels h2 ON h2.owner_id = u.id WHERE u.id = $1 LIMIT 1',
+      'SELECT u.id, u.name, u.email, u.role, u.can_settle_bill, u.app_language, COALESCE(u.menu_language, u.app_language, \'en\') as menu_language, (u.menu_language IS NOT NULL) as has_custom_menu_language, u.print_lang_kot, u.print_lang_bill, COALESCE(h.id, h2.id) as hotel_id, COALESCE(h.name, h2.name) as hotel_name, COALESCE(h.upi_id, h2.upi_id) as upi_id, COALESCE(h.printer_size, h2.printer_size) as printer_size, COALESCE(h.fssai_number, h2.fssai_number) as fssai_number, COALESCE(h.location, h2.location) as hotel_location, COALESCE(h.phone, h2.phone) as hotel_phone, COALESCE(h.gst_percentage, h2.gst_percentage) as gst_percentage, COALESCE(h.cgst_percentage, h2.cgst_percentage) as cgst_percentage, COALESCE(h.sgst_percentage, h2.sgst_percentage) as sgst_percentage FROM users u LEFT JOIN hotels h ON u.hotel_id = h.id LEFT JOIN hotels h2 ON h2.owner_id = u.id WHERE u.id = $1 LIMIT 1',
       [userId]
     );
     if (result.rows.length === 0) return res.status(404).json({ message: 'User not found' });
+    const row = result.rows[0];
     const cfg = configManager.getConfig();
     const tableCardSize = cfg.tableCardSize || 'big';
-    res.json({ user: { ...result.rows[0], table_card_size: tableCardSize, tableCardSize } });
+    const canSettleBill = row.role === 'owner' ? true : (row.can_settle_bill === true || Number(row.can_settle_bill) === 1 || row.can_settle_bill === 'true');
+    res.json({
+      user: {
+        ...row,
+        can_settle_bill: canSettleBill,
+        cancelOrdersEnabled: !!cfg.cancelOrdersEnabled,
+        whatsAppBillingEnabled: !!cfg.whatsAppBillingEnabled,
+        table_card_size: tableCardSize,
+        tableCardSize
+      }
+    });
   } catch (err) {
     console.error(err);
     res.status(500).json({ message: 'Fetch profile failed' });
@@ -71,13 +82,21 @@ router.put('/', authenticateToken, async (req, res) => {
     }
     
     const updated = await db.query(
-      'SELECT u.id, u.name, u.email, u.role, u.app_language, COALESCE(u.menu_language, u.app_language, \'en\') as menu_language, (u.menu_language IS NOT NULL) as has_custom_menu_language, u.print_lang_kot, u.print_lang_bill, COALESCE(h.id, h2.id) as hotel_id, COALESCE(h.name, h2.name) as hotel_name, COALESCE(h.upi_id, h2.upi_id) as upi_id, COALESCE(h.printer_size, h2.printer_size) as printer_size, COALESCE(h.fssai_number, h2.fssai_number) as fssai_number, COALESCE(h.location, h2.location) as hotel_location, COALESCE(h.phone, h2.phone) as hotel_phone, COALESCE(h.subscription_valid_until, h2.subscription_valid_until) as subscription_valid_until, COALESCE(h.gst_percentage, h2.gst_percentage) as gst_percentage, COALESCE(h.cgst_percentage, h2.cgst_percentage) as cgst_percentage, COALESCE(h.sgst_percentage, h2.sgst_percentage) as sgst_percentage FROM users u LEFT JOIN hotels h ON u.hotel_id = h.id LEFT JOIN hotels h2 ON u.id = h2.owner_id WHERE u.id = $1 LIMIT 1',
+      'SELECT u.id, u.name, u.email, u.role, u.can_settle_bill, u.app_language, COALESCE(u.menu_language, u.app_language, \'en\') as menu_language, (u.menu_language IS NOT NULL) as has_custom_menu_language, u.print_lang_kot, u.print_lang_bill, COALESCE(h.id, h2.id) as hotel_id, COALESCE(h.name, h2.name) as hotel_name, COALESCE(h.upi_id, h2.upi_id) as upi_id, COALESCE(h.printer_size, h2.printer_size) as printer_size, COALESCE(h.fssai_number, h2.fssai_number) as fssai_number, COALESCE(h.location, h2.location) as hotel_location, COALESCE(h.phone, h2.phone) as hotel_phone, COALESCE(h.subscription_valid_until, h2.subscription_valid_until) as subscription_valid_until, COALESCE(h.gst_percentage, h2.gst_percentage) as gst_percentage, COALESCE(h.cgst_percentage, h2.cgst_percentage) as cgst_percentage, COALESCE(h.sgst_percentage, h2.sgst_percentage) as sgst_percentage FROM users u LEFT JOIN hotels h ON u.hotel_id = h.id LEFT JOIN hotels h2 ON u.id = h2.owner_id WHERE u.id = $1 LIMIT 1',
       [userId]
     );
+    const updatedRow = updated.rows[0];
+    const cfg = configManager.getConfig();
+    const canSettleBill = updatedRow.role === 'owner' ? true : (updatedRow.can_settle_bill === true || Number(updatedRow.can_settle_bill) === 1 || updatedRow.can_settle_bill === 'true');
     
     res.json({ 
       message: 'Profile updated successfully', 
-      user: updated.rows[0] 
+      user: {
+        ...updatedRow,
+        can_settle_bill: canSettleBill,
+        cancelOrdersEnabled: !!cfg.cancelOrdersEnabled,
+        whatsAppBillingEnabled: !!cfg.whatsAppBillingEnabled
+      }
     });
   } catch (err) {
     console.error(err);

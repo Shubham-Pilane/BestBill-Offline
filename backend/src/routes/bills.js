@@ -1,6 +1,7 @@
 const express = require('express');
 const db = require('../db/db');
 const auth = require('../middleware/auth');
+const settleBillGuard = require('../middleware/settleBillGuard');
 const router = express.Router();
 const { notifyUpdate } = require('../socket');
 const inventoryService = require('../services/inventoryService');
@@ -130,7 +131,7 @@ router.get('/:id', auth, async (req, res) => {
 });
 
 // Edit / Update an existing bill's items, prices, quantities, discount, and totals
-router.put('/:id', auth, async (req, res) => {
+router.put('/:id', auth, settleBillGuard, async (req, res) => {
   const { id } = req.params;
   const { items, discount_percentage, discount_type, discount_amount, discount_value } = req.body || {};
 
@@ -350,7 +351,7 @@ router.put('/:id', auth, async (req, res) => {
 });
 
 // Update payment status
-router.put('/:id/pay', auth, async (req, res) => {
+router.put('/:id/pay', auth, settleBillGuard, async (req, res) => {
     try {
         const { id } = req.params;
         const { method, cash_amount, online_amount } = req.body || {};
@@ -376,7 +377,7 @@ router.put('/:id/pay', auth, async (req, res) => {
 });
 
 // Trigger print job for a bill
-router.post('/:id/print', auth, async (req, res) => {
+router.post('/:id/print', auth, settleBillGuard, async (req, res) => {
   try {
     const { id } = req.params;
     const {

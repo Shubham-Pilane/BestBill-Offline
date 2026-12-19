@@ -2,6 +2,7 @@ const express = require('express');
 const db = require('../db/db');
 const auth = require('../middleware/auth');
 const deletePasswordGuard = require('../middleware/deletePasswordGuard');
+const settleBillGuard = require('../middleware/settleBillGuard');
 const router = express.Router();
 const { notifyUpdate } = require('../socket');
 const inventoryService = require('../services/inventoryService');
@@ -713,7 +714,14 @@ router.delete('/:tableId/order/items/:itemId', auth, async (req, res) => {
         const totalAmount = items.reduce((sum, i) => sum + (i.price * i.quantity), 0);
         const tableNumber = tableInfoRes.rows[0]?.table_number || `Table ${tableId}`;
         const floor = tableInfoRes.rows[0]?.floor || 'Floor 1';
-        const cancelledBy = req.user.name || (req.user.role === 'owner' ? 'Owner' : 'Staff');
+        let cancelledBy = req.user.name;
+        if (!cancelledBy) {
+          try {
+            const uRes = await db.query('SELECT name FROM users WHERE id = $1', [req.user.id]);
+            cancelledBy = uRes.rows[0]?.name;
+          } catch (_) {}
+        }
+        cancelledBy = cancelledBy || (req.user.role === 'owner' ? 'Owner' : 'Staff');
         const orderNumber = `ORD-${orderId}`;
 
         await db.query(
@@ -778,7 +786,7 @@ router.post('/:tableId/clear-order', auth, async (req, res) => {
     const orderId = orderRes.rows[0].id;
 
     const [tableRes, itemsRes] = await Promise.all([
-      db.query('SELECT table_number, floor FROM tables WHERE id = $1', [tableId]),
+      db.query('SELECT table_number, floor FROM tables WHERE id = $1 AND hotel_id = $2', [tableId, req.user.hotel_id]),
       db.query(`
         SELECT oi.quantity, oi.printed_quantity, COALESCE(NULLIF(oi.max_quantity, 0), oi.quantity, 1) as item_qty,
                COALESCE(oi.custom_name, mi.name, 'Other') as name, mi.marathi_name, COALESCE(oi.custom_price, mi.price, 0) as price
@@ -787,6 +795,10 @@ router.post('/:tableId/clear-order', auth, async (req, res) => {
         WHERE oi.order_id = $1 AND (oi.quantity > 0 OR oi.max_quantity > 0)
       `, [orderId])
     ]);
+
+    if (tableRes.rows.length === 0) {
+      return res.status(404).json({ message: 'Table not found' });
+    }
 
     if (itemsRes.rows.length > 0) {
       const kotSentAtRes = await db.query('SELECT kot_sent_at FROM orders WHERE id = $1', [orderId]);
@@ -806,7 +818,14 @@ router.post('/:tableId/clear-order', auth, async (req, res) => {
       const totalAmount = items.reduce((sum, i) => sum + (i.price * i.quantity), 0);
       const tableNumber = tableRes.rows[0]?.table_number || `Table ${tableId}`;
       const floor = tableRes.rows[0]?.floor || 'Floor 1';
-      const cancelledBy = req.user.name || (req.user.role === 'owner' ? 'Owner' : 'Staff');
+      let cancelledBy = req.user.name;
+      if (!cancelledBy) {
+        try {
+          const uRes = await db.query('SELECT name FROM users WHERE id = $1', [req.user.id]);
+          cancelledBy = uRes.rows[0]?.name;
+        } catch (_) {}
+      }
+      cancelledBy = cancelledBy || (req.user.role === 'owner' ? 'Owner' : 'Staff');
       const orderNumber = `ORD-${orderId}`;
 
       await db.query(
@@ -841,7 +860,7 @@ router.post('/:tableId/clear-order', auth, async (req, res) => {
 });
 
 // Generate Bill
-router.post('/:tableId/bill', auth, async (req, res) => {
+router.post('/:tableId/bill', auth, settleBillGuard, async (req, res) => {
   const { tableId } = req.params;
   const { discount_percentage, discount_type, discount_amount, discount_value, selected_discount_item_ids, notes } = req.body;
   
@@ -992,7 +1011,7 @@ router.post('/:tableId/bill', auth, async (req, res) => {
 });
 
 // Rollback/Cancel Bill (Return to active order)
-router.delete('/:tableId/bill/:billId', auth, async (req, res) => {
+router.delete('/:tableId/bill/:billId', auth, settleBillGuard, async (req, res) => {
   const { billId } = req.params;
   try {
     const billCheck = await db.query('SELECT order_id FROM bills WHERE id = $1', [billId]);
@@ -1011,7 +1030,7 @@ router.delete('/:tableId/bill/:billId', auth, async (req, res) => {
 });
 
 // Send notification
-router.post('/:tableId/bill/send', auth, async (req, res) => {
+router.post('/:tableId/bill/send', auth, settleBillGuard, async (req, res) => {
   const { method, customerPhone, billId } = req.body;
   
   try {
@@ -1069,7 +1088,7 @@ router.delete('/:id', auth, deletePasswordGuard, async (req, res) => {
 });
 
 // Mark bill as paid
-router.put('/bill/:billId/pay', auth, async (req, res) => {
+router.put('/bill/:billId/pay', auth, settleBillGuard, async (req, res) => {
   const { billId } = req.params;
   const { method, cash_amount, online_amount } = req.body || {};
   try {

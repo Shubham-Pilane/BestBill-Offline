@@ -2,6 +2,7 @@ const express = require('express');
 const router = express.Router();
 const auth = require('../middleware/auth');
 const deletePasswordGuard = require('../middleware/deletePasswordGuard');
+const settleBillGuard = require('../middleware/settleBillGuard');
 const db = require('../db/db');
 const creditRepository = require('../repositories/creditRepository');
 const inventoryRepository = require('../repositories/inventoryRepository');
@@ -18,7 +19,7 @@ router.get('/dashboard', auth, async (req, res) => {
 });
 
 // --- GROUPED CUSTOMER ACCOUNTS ---
-router.get('/customers', auth, async (req, res) => {
+router.get('/customers', auth, settleBillGuard, async (req, res) => {
   try {
     const { search } = req.query;
     const customers = await creditRepository.getCustomerAccounts(req.user.hotel_id, search);
@@ -29,7 +30,7 @@ router.get('/customers', auth, async (req, res) => {
   }
 });
 
-router.get('/customers/lookup', auth, async (req, res) => {
+router.get('/customers/lookup', auth, settleBillGuard, async (req, res) => {
   try {
     const { phone } = req.query;
     const customer = await creditRepository.getCustomerLookup(req.user.hotel_id, phone);
@@ -52,7 +53,7 @@ router.get('/customers/:phone', auth, async (req, res) => {
   }
 });
 
-router.post('/customers/:phone/settle', auth, async (req, res) => {
+router.post('/customers/:phone/settle', auth, settleBillGuard, async (req, res) => {
   try {
     const phone = decodeURIComponent(req.params.phone);
     const { amount_paid, method, notes } = req.body;
@@ -66,7 +67,7 @@ router.post('/customers/:phone/settle', auth, async (req, res) => {
 });
 
 // --- SAVE CREDIT TRANSACTION ---
-router.post('/save', auth, async (req, res) => {
+router.post('/save', auth, settleBillGuard, async (req, res) => {
   try {
     const { bill_id, party_type, vendor_id, customer_name, customer_phone, amount } = req.body;
     if (!party_type || !amount) {
@@ -116,7 +117,7 @@ router.get('/transactions/:id', auth, async (req, res) => {
 });
 
 // --- SETTLE CREDIT TRANSACTION ---
-router.post('/transactions/:id/settle', auth, async (req, res) => {
+router.post('/transactions/:id/settle', auth, settleBillGuard, async (req, res) => {
   try {
     const { method, amount_paid, notes } = req.body;
     const payMethod = method || 'cash';
@@ -140,7 +141,7 @@ router.post('/transactions/:id/settle', auth, async (req, res) => {
 });
 
 // --- VENDORS (SUPPLIERS) CRUD FOR CREDIT MODULE ---
-router.get('/vendors', auth, async (req, res) => {
+router.get('/vendors', auth, settleBillGuard, async (req, res) => {
   try {
     const vendors = await inventoryRepository.getSuppliers(req.user.hotel_id);
     res.json(vendors);

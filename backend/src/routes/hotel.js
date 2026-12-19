@@ -76,10 +76,13 @@ router.get('/waiters', auth, async (req, res) => {
   if (req.user.role !== 'owner') return res.status(403).json({ message: 'Unauthorized' });
   try {
     const waiters = await db.query(
-      'SELECT id, name, email, created_at FROM users WHERE hotel_id = $1 AND role = $2',
+      'SELECT id, name, email, created_at, can_settle_bill FROM users WHERE hotel_id = $1 AND role = $2',
       [req.user.hotel_id, 'waiter']
     );
-    res.json(waiters.rows);
+    res.json(waiters.rows.map(w => ({
+      ...w,
+      can_settle_bill: w.can_settle_bill === true || Number(w.can_settle_bill) === 1 || w.can_settle_bill === 'true'
+    })));
   } catch (err) {
     res.status(500).json({ message: 'Error fetching staff' });
   }
@@ -87,23 +90,70 @@ router.get('/waiters', auth, async (req, res) => {
 
 // Add a waiter
 router.post('/waiters', auth, async (req, res) => {
-  const { name, email, password } = req.body;
+  const { name, email, password, can_settle_bill } = req.body;
   if (req.user.role !== 'owner') return res.status(403).json({ message: 'Unauthorized' });
 
   try {
     const existing = await db.query('SELECT id FROM users WHERE email = $1', [email]);
     if (existing.rows.length > 0) return res.status(400).json({ message: 'Staff email already registered' });
 
+    const canSettleBill = can_settle_bill === true || can_settle_bill === 'true' || can_settle_bill === 1 || can_settle_bill === '1';
     const hashed = await bcrypt.hash(password, 10);
     const waiter = await db.query(
-      'INSERT INTO users (name, email, password, role, hotel_id) VALUES ($1, $2, $3, $4, $5) RETURNING id, name, email',
-      [name, email, hashed, 'waiter', req.user.hotel_id]
+      'INSERT INTO users (name, email, password, role, hotel_id, can_settle_bill) VALUES ($1, $2, $3, $4, $5, $6) RETURNING id, name, email, can_settle_bill',
+      [name, email, hashed, 'waiter', req.user.hotel_id, canSettleBill]
     );
 
-    res.status(201).json(waiter.rows[0]);
+    const row = waiter.rows[0];
+    res.status(201).json({
+      ...row,
+      can_settle_bill: row.can_settle_bill === true || Number(row.can_settle_bill) === 1 || row.can_settle_bill === 'true'
+    });
   } catch (err) {
     console.error(err);
     res.status(500).json({ message: 'Error hiring staff' });
+  }
+});
+
+// Update Captain Settle Bill Permission for a waiter (Owner only)
+router.put('/waiters/:id/settle-bill-permission', auth, async (req, res) => {
+  if (req.user.role !== 'owner') return res.status(403).json({ message: 'Unauthorized' });
+  const { can_settle_bill } = req.body || {};
+  const enabled = can_settle_bill === true || can_settle_bill === 'true' || can_settle_bill === 1 || can_settle_bill === '1';
+
+  try {
+    const updated = await db.query(
+      'UPDATE users SET can_settle_bill = $1 WHERE id = $2 AND hotel_id = $3 AND role = $4 RETURNING id, name, email, can_settle_bill',
+      [enabled, req.params.id, req.user.hotel_id, 'waiter']
+    );
+
+    if (updated.rows.length === 0) {
+      return res.status(404).json({ message: 'Staff member not found' });
+    }
+
+    const row = updated.rows[0];
+    const normalized = {
+      ...row,
+      can_settle_bill: row.can_settle_bill === true || Number(row.can_settle_bill) === 1 || row.can_settle_bill === 'true'
+    };
+
+    try {
+      const { getIO } = require('../socket');
+      const io = getIO();
+      if (io && req.user.hotel_id) {
+        io.to(`hotel-${req.user.hotel_id}`).emit('staff-permission-update', {
+          userId: Number(row.id),
+          can_settle_bill: normalized.can_settle_bill
+        });
+      }
+    } catch (sockErr) {
+      console.warn('[STAFF PERMISSION SOCKET]', sockErr.message);
+    }
+
+    res.json(normalized);
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ message: 'Failed to update staff permission' });
   }
 });
 

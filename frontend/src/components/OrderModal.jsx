@@ -1,7 +1,7 @@
 import { useState, useEffect, useMemo, useRef } from 'react';
 import api from '../services/api';
 import { toast } from 'react-hot-toast';
-import { X, Plus, Minus, Receipt, Send, MessageSquare, MessageCircle, Utensils, Trash2, ChevronRight, ChevronsDown, IndianRupee, Clock, CheckCircle, Phone, ArrowLeft, RefreshCcw, Wallet, Printer, Search, Edit2, Pin, FileText } from 'lucide-react';
+import { X, Plus, Minus, Receipt, Send, MessageSquare, MessageCircle, Utensils, Trash2, ChevronRight, ChevronDown, ChevronsDown, IndianRupee, Clock, Check, CheckCircle, Phone, ArrowLeft, RefreshCcw, Wallet, Printer, Search, Edit2, Pin, FileText } from 'lucide-react';
 import { QRCodeCanvas } from 'qrcode.react';
 import { useAuth } from '../context/AuthContext';
 import { useLanguage } from '../context/LanguageContext';
@@ -74,6 +74,41 @@ const OrderModal = ({ table, onClose, initialMenu, allTables: passedTables, floo
   const [customerName, setCustomerName] = useState('');
   const [selectedVendorId, setSelectedVendorId] = useState('');
   const [vendors, setVendors] = useState([]);
+  const [savedCustomers, setSavedCustomers] = useState([]);
+  const [selectedCustomerId, setSelectedCustomerId] = useState('');
+  const [isSavedCustomerOpen, setIsSavedCustomerOpen] = useState(false);
+  const [savedCustomerSearch, setSavedCustomerSearch] = useState('');
+  const savedCustomerDropdownRef = useRef(null);
+  const savedCustomerSearchRef = useRef(null);
+
+  const filteredSavedCustomers = useMemo(() => {
+    const q = savedCustomerSearch.trim().toLowerCase();
+    if (!q) return savedCustomers;
+    return savedCustomers.filter(c =>
+      String(c.customer_name || '').toLowerCase().includes(q) ||
+      String(c.customer_phone || '').toLowerCase().includes(q)
+    );
+  }, [savedCustomers, savedCustomerSearch]);
+
+  useEffect(() => {
+    if (!isSavedCustomerOpen) return;
+    const handleOutsideClick = (e) => {
+      if (savedCustomerDropdownRef.current && !savedCustomerDropdownRef.current.contains(e.target)) {
+        setIsSavedCustomerOpen(false);
+      }
+    };
+    const handleEsc = (e) => {
+      if (e.key === 'Escape') setIsSavedCustomerOpen(false);
+    };
+    document.addEventListener('mousedown', handleOutsideClick);
+    document.addEventListener('keydown', handleEsc);
+    const focusTimer = setTimeout(() => savedCustomerSearchRef.current?.focus(), 30);
+    return () => {
+      document.removeEventListener('mousedown', handleOutsideClick);
+      document.removeEventListener('keydown', handleEsc);
+      clearTimeout(focusTimer);
+    };
+  }, [isSavedCustomerOpen]);
   const [cancelOrdersEnabled, setCancelOrdersEnabled] = useState(false);
   const [showCancelConfirmModal, setShowCancelConfirmModal] = useState(false);
   const receiptScrollRef = useRef(null);
@@ -247,15 +282,19 @@ const OrderModal = ({ table, onClose, initialMenu, allTables: passedTables, floo
 
   useEffect(() => {
     if (selectedPaymentMethod === 'credit') {
-      const fetchVendors = async () => {
+      const fetchCreditData = async () => {
         try {
-          const res = await api.get('/credit/vendors');
-          setVendors(res.data || []);
+          const [vendorRes, customerRes] = await Promise.all([
+            api.get('/credit/vendors').catch(() => ({ data: [] })),
+            api.get('/credit/customers').catch(() => ({ data: [] }))
+          ]);
+          setVendors(vendorRes.data || []);
+          setSavedCustomers(customerRes.data || []);
         } catch (err) {
-          toast.error('Failed to load vendors');
+          toast.error('Failed to load credit options');
         }
       };
-      fetchVendors();
+      fetchCreditData();
     }
   }, [selectedPaymentMethod]);
 
@@ -1556,7 +1595,7 @@ const OrderModal = ({ table, onClose, initialMenu, allTables: passedTables, floo
                   style={{width: '100%', padding: '8px 12px', borderRadius: '8px', backgroundColor: 'var(--bg-border)', border: '1px solid #334155', color: 'var(--text-primary)', fontWeight: 600, outline: 'none', fontSize: '12px' }} 
                 />
               </div>
-              {user?.role === 'waiter' ? (
+              {user?.role === 'waiter' && !Boolean(user?.can_settle_bill) ? (
                 <div style={{ display: 'grid', gridTemplateColumns: isCancelEnabled ? '1fr 1fr' : '1fr', gap: '8px' }}>
                   <button 
                     disabled={orderItems.length === 0} 
@@ -1593,52 +1632,68 @@ const OrderModal = ({ table, onClose, initialMenu, allTables: passedTables, floo
 
       {showBill && billData && (
         <div className="bill-modal-overlay" style={{ position: 'fixed', inset: 0, backgroundColor: 'rgba(0,0,0,0.85)', zIndex: 2000, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '40px', backdropFilter: 'blur(10px)' }}>
-          <div className="bill-container" style={{ width: '100%', maxWidth: '850px', height: '90vh', maxHeight: '90vh', minHeight: 0, backgroundColor: 'var(--bg-card)', borderRadius: '32px', overflow: 'hidden', display: 'flex', boxShadow: '0 50px 100px -20px rgba(0,0,0,0.5)', border: '1px solid var(--border-rgba-05)', position: 'relative' }}>
+          <div className="bill-container" style={{ width: '100%', maxWidth: '850px', height: '90vh', maxHeight: '90vh', minHeight: 0, backgroundColor: 'var(--bg-card)', borderRadius: '32px', overflow: 'hidden', display: 'flex', flexDirection: 'column', boxShadow: '0 50px 100px -20px rgba(0,0,0,0.5)', border: '1px solid var(--border-rgba-05)', position: 'relative' }}>
+            <div className="bill-topbar" style={{ padding: '12px 20px', borderBottom: '1px solid var(--border-rgba-05)', display: 'flex', alignItems: 'center', justifyContent: 'space-between', backgroundColor: 'var(--bg-card)', flexShrink: 0, zIndex: 20 }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px', minWidth: 0 }}>
+                <Receipt size={16} color="#0ea5e9" style={{ flexShrink: 0 }} />
+                <h3 style={{ fontSize: '15px', fontWeight: 900, color: 'var(--text-primary)', margin: 0, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>Settle Transaction</h3>
+              </div>
+              {!billData.is_paid && !isSuccess && (
+                <button
+                  type="button"
+                  onClick={rollbackBill}
+                  style={{ padding: '6px 14px', borderRadius: '16px', backgroundColor: 'var(--border-rgba-05)', border: '1px solid var(--bg-border)', color: 'var(--text-primary)', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer', fontSize: '12px', fontWeight: 800, letterSpacing: '0.02em', flexShrink: 0 }}
+                >
+                  Back
+                </button>
+              )}
+            </div>
+            <div className="bill-body" style={{ flex: 1, minHeight: 0, display: 'flex', overflow: 'hidden', position: 'relative' }}>
              <div 
                ref={receiptScrollRef}
                onScroll={checkReceiptScroll}
                className="bill-preview-scroll"
-               style={{ flex: 1, height: '100%', minHeight: 0, padding: '28px 36px', borderRight: '1px solid var(--border-rgba-05)', backgroundColor: billData.is_paid ? '#10b981' : '#0f172a', transition: 'all 0.6s', overflowY: 'auto', position: 'relative', WebkitOverflowScrolling: 'touch' }}
+               style={{ flex: 1, height: '100%', minHeight: 0, padding: '28px 36px', borderRight: '1px solid var(--bg-border)', backgroundColor: billData.is_paid ? '#10b981' : 'var(--bg-card)', transition: 'all 0.6s', overflowY: 'auto', position: 'relative', WebkitOverflowScrolling: 'touch' }}
              >
                 {isSuccess && (
                    <div style={{ position: 'absolute', inset: 0, backgroundColor: '#10b981', zIndex: 100, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', animation: 'fadeIn 0.3s ease-out' }}>
-                      <div style={{width: '120px', height: '120px', borderRadius: '50%', backgroundColor: 'var(--text-primary)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#10b981', marginBottom: '24px', boxShadow: '0 20px 40px rgba(0,0,0,0.1)', animation: 'scaleIn 0.5s cubic-bezier(0.34, 1.56, 0.64, 1)' }}>
+                      <div style={{width: '120px', height: '120px', borderRadius: '50%', backgroundColor: '#ffffff', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#10b981', marginBottom: '24px', boxShadow: '0 20px 40px rgba(0,0,0,0.1)', animation: 'scaleIn 0.5s cubic-bezier(0.34, 1.56, 0.64, 1)' }}>
                          <CheckCircle size={80} strokeWidth={3} />
                       </div>
-                      <h2 style={{fontSize: '32px', fontWeight: 1000, color: 'var(--text-primary)', margin: 0 }}>Transaction Complete</h2>
-                      <p style={{ fontSize: '16px', color: 'rgba(255,255,255,0.8)', marginTop: '8px', fontWeight: 800 }}>Redirecting...</p>
+                      <h2 style={{fontSize: '32px', fontWeight: 1000, color: '#ffffff', margin: 0 }}>Transaction Complete</h2>
+                      <p style={{ fontSize: '16px', color: 'rgba(255,255,255,0.9)', marginTop: '8px', fontWeight: 800 }}>Redirecting...</p>
                    </div>
                 )}
                 {!!billData.is_paid && !isSuccess && (
                    <div style={{ position: 'absolute', top: '10%', left: '50%', transform: 'translateX(-50%)', zIndex: 10 }}>
-                      <div style={{backgroundColor: 'var(--text-primary)', padding: '24px', borderRadius: '50%', boxShadow: '0 20px 40px rgba(0,0,0,0.2)' }}>
+                      <div style={{backgroundColor: '#ffffff', padding: '24px', borderRadius: '50%', boxShadow: '0 20px 40px rgba(0,0,0,0.2)' }}>
                          <CheckCircle size={100} color="#10b981" />
                       </div>
                    </div>
                 )}
                 <div style={{ textAlign: 'center', marginBottom: '24px', opacity: billData.is_paid ? 0.3 : 1 }}>
-                   <h1 style={{ margin: 0, fontWeight: 950, fontSize: '28px', color: 'white' }}>{(billData.hotel_name || user?.hotel_name || 'BESTBILL').toUpperCase()}</h1>
-                   <div style={{ color: 'rgba(255,255,255,0.7)', fontWeight: 800, fontSize: '14px', marginTop: '4px' }}>{billData.hotel_location}</div>
+                   <h1 style={{ margin: 0, fontWeight: 950, fontSize: '28px', color: billData.is_paid ? '#ffffff' : 'var(--text-primary)' }}>{(billData.hotel_name || user?.hotel_name || 'BESTBILL').toUpperCase()}</h1>
+                   <div style={{ color: billData.is_paid ? 'rgba(255,255,255,0.8)' : 'var(--text-secondary)', fontWeight: 800, fontSize: '14px', marginTop: '4px' }}>{billData.hotel_location}</div>
                 </div>
                 
-                <div style={{ borderTop: '2px dashed var(--border-rgba-05)', borderBottom: '2px dashed var(--border-rgba-05)', padding: '16px 0', marginBottom: '24px' }}>
-                   <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '14px', fontWeight: 900, color: 'white' }}>
+                <div style={{ borderTop: billData.is_paid ? '2px dashed rgba(255,255,255,0.35)' : '2px dashed var(--bg-border)', borderBottom: billData.is_paid ? '2px dashed rgba(255,255,255,0.35)' : '2px dashed var(--bg-border)', padding: '16px 0', marginBottom: '24px' }}>
+                   <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '14px', fontWeight: 900, color: billData.is_paid ? '#ffffff' : 'var(--text-primary)' }}>
                       <span>TABLE NO: {table.table_numberByFloor || table.table_number}</span>
                       <span>BILL NO: #{billData.bill_number || billData.id}</span>
                    </div>
-                   <div style={{ fontSize: '13px', color: 'rgba(255,255,255,0.5)' }}>DATE: {formatDateTimeDDMMYYYY(new Date(), { includeSeconds: true, includeComma: false })}</div>
+                   <div style={{ fontSize: '13px', color: billData.is_paid ? 'rgba(255,255,255,0.75)' : 'var(--text-muted)' }}>DATE: {formatDateTimeDDMMYYYY(new Date(), { includeSeconds: true, includeComma: false })}</div>
                 </div>
 
                 <div style={{ marginBottom: '24px' }}>
-                   <div style={{ display: 'grid', gridTemplateColumns: '1fr 80px 60px 100px', borderBottom: '1px dashed var(--border-rgba-05)', paddingBottom: '8px', marginBottom: '12px', fontSize: '12px', fontWeight: 900, color: 'rgba(255,255,255,0.7)' }}>
+                   <div style={{ display: 'grid', gridTemplateColumns: '1fr 80px 60px 100px', borderBottom: billData.is_paid ? '1px dashed rgba(255,255,255,0.3)' : '1px dashed var(--bg-border)', paddingBottom: '8px', marginBottom: '12px', fontSize: '12px', fontWeight: 900, color: billData.is_paid ? 'rgba(255,255,255,0.8)' : 'var(--text-muted)' }}>
                       <span>Item</span><span style={{ textAlign: 'right' }}>Price</span><span style={{ textAlign: 'right' }}>Qty</span><span style={{ textAlign: 'right' }}>Total</span>
                    </div>
                    {billData.items.map((i, idx) => (
                       <div key={idx} style={{ marginBottom: '8px' }}>
-                        <div style={{ display: 'grid', gridTemplateColumns: '1fr 80px 60px 100px', fontSize: '15px', fontWeight: 800, color: 'white' }}>
+                        <div style={{ display: 'grid', gridTemplateColumns: '1fr 80px 60px 100px', fontSize: '15px', fontWeight: 800, color: billData.is_paid ? '#ffffff' : 'var(--text-primary)' }}>
                           <span style={{ textTransform: 'uppercase' }}>
                             {getLocalizedItemName(i, resolvedMenuLang, allItems)}
-                            {i.notes && String(i.notes).trim() ? <span style={{ color: '#fbbf24', fontStyle: 'italic', marginLeft: '6px' }}>({String(i.notes).trim()})</span> : null}
+                            {i.notes && String(i.notes).trim() ? <span style={{ color: '#d97706', fontStyle: 'italic', marginLeft: '6px' }}>({String(i.notes).trim()})</span> : null}
                           </span>
                           <span style={{ textAlign: 'right' }}>₹{Math.round(i.price)}</span>
                           <span style={{ textAlign: 'right' }}>{i.quantity}</span>
@@ -1647,13 +1702,13 @@ const OrderModal = ({ table, onClose, initialMenu, allTables: passedTables, floo
                       </div>
                    ))}
                    {billData.notes && String(billData.notes).trim() && (
-                      <div style={{ marginTop: '8px', padding: '6px 10px', backgroundColor: 'rgba(251, 191, 36, 0.1)', border: '1px dashed rgba(251, 191, 36, 0.3)', borderRadius: '6px', fontSize: '12px', color: '#fbbf24', fontStyle: 'italic' }}>
+                      <div style={{ marginTop: '8px', padding: '6px 10px', backgroundColor: 'rgba(245, 158, 11, 0.1)', border: '1px dashed rgba(245, 158, 11, 0.35)', borderRadius: '6px', fontSize: '12px', color: '#d97706', fontStyle: 'italic' }}>
                         Note: {String(billData.notes).trim()}
                       </div>
                    )}
                 </div>
 
-                <div style={{ borderTop: '1px dashed var(--border-rgba-05)', paddingTop: '16px', display: 'flex', flexDirection: 'column', gap: '8px', color: 'rgba(255,255,255,0.8)' }}>
+                <div style={{ borderTop: billData.is_paid ? '1px dashed rgba(255,255,255,0.3)' : '1px dashed var(--bg-border)', paddingTop: '16px', display: 'flex', flexDirection: 'column', gap: '8px', color: billData.is_paid ? 'rgba(255,255,255,0.9)' : 'var(--text-secondary)' }}>
                    <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '14px', fontWeight: 800 }}><span>SUBTOTAL</span><span>₹{parseFloat(billData.subtotal || 0).toFixed(2)}</span></div>
                    {parseFloat(billData.gst || 0) > 0 && (
                      <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '14px', fontWeight: 800 }}><span>GST {billData.gst_percentage ? `(${billData.gst_percentage}%)` : ''}</span><span>₹{parseFloat(billData.gst).toFixed(2)}</span></div>
@@ -1665,15 +1720,15 @@ const OrderModal = ({ table, onClose, initialMenu, allTables: passedTables, floo
                      <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '14px', fontWeight: 800 }}><span>SGST {billData.sgst_percentage ? `(${billData.sgst_percentage}%)` : ''}</span><span>₹{parseFloat(billData.sgst).toFixed(2)}</span></div>
                    )}
                    {(parseFloat(billData.discount_amount || 0) > 0 || parseFloat(billData.discount_percentage || 0) > 0) && (
-                     <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '14px', fontWeight: 800, color: '#f87171' }}>
+                     <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '14px', fontWeight: 800, color: '#ef4444' }}>
                        <span>DISCOUNT {billData.discount_type === 'amount' ? '(₹)' : (billData.discount_percentage ? `(${billData.discount_percentage}%)` : '')}</span>
                        <span>-₹{parseFloat(billData.discount_amount || 0).toFixed(2)}</span>
                      </div>
                    )}
                    {parseFloat(billData.round_off || 0) > 0 && (
-                     <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '14px', fontWeight: 800, color: '#38bdf8' }}><span>ROUND OFF</span><span>+₹{parseFloat(billData.round_off).toFixed(2)}</span></div>
+                     <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '14px', fontWeight: 800, color: '#0284c7' }}><span>ROUND OFF</span><span>+₹{parseFloat(billData.round_off).toFixed(2)}</span></div>
                    )}
-                   <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '42px', fontWeight: 1000, color: '#10b981', borderTop: '4px double var(--border-rgba-05)', marginTop: '12px', paddingTop: '12px' }}><span>TOTAL</span><span>₹{parseFloat(billData.final_amount || 0).toFixed(2)}</span></div>
+                   <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '42px', fontWeight: 1000, color: billData.is_paid ? '#ffffff' : '#10b981', borderTop: billData.is_paid ? '4px double rgba(255,255,255,0.4)' : '4px double var(--bg-border)', marginTop: '12px', paddingTop: '12px' }}><span>TOTAL</span><span>₹{parseFloat(billData.final_amount || 0).toFixed(2)}</span></div>
                 </div>
 
                 {!billData.is_paid && (
@@ -1682,7 +1737,7 @@ const OrderModal = ({ table, onClose, initialMenu, allTables: passedTables, floo
                       const btn = document.querySelector('.btn-modify-invoice');
                       if (btn) btn.scrollIntoView({ behavior: 'smooth' });
                     }}
-                    style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#94a3b8', margin: '20px 0 10px 0', cursor: 'pointer', opacity: canScrollReceiptDown ? 0 : 0.85, transition: 'opacity 0.2s' }}
+                    style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--text-muted)', margin: '20px 0 10px 0', cursor: 'pointer', opacity: canScrollReceiptDown ? 0 : 0.85, transition: 'opacity 0.2s' }}
                     title="Scroll down to Modify Invoice"
                   >
                     <ChevronsDown size={28} style={{ animation: 'bounce 1.5s infinite' }} />
@@ -1691,9 +1746,9 @@ const OrderModal = ({ table, onClose, initialMenu, allTables: passedTables, floo
 
                 <div style={{ marginTop: '16px' }}>
                   {!billData.is_paid ? (
-                    <button onClick={rollbackBill} className="btn-modify-invoice" style={{ width: '100%', padding: '16px', borderRadius: '18px', border: '1px solid #475569', backgroundColor: '#334155', color: 'white', fontWeight: 900, cursor: 'pointer', boxShadow: '0 4px 12px rgba(0, 0, 0, 0.2)', transition: 'background-color 0.2s' }}>MODIFY INVOICE</button>
+                    <button onClick={rollbackBill} className="btn-modify-invoice" style={{ width: '100%', padding: '14px', borderRadius: '14px', border: '1px solid var(--bg-border)', backgroundColor: 'var(--bg-base)', color: 'var(--text-primary)', fontWeight: 800, cursor: 'pointer', boxShadow: '0 2px 8px rgba(0, 0, 0, 0.08)', transition: 'background-color 0.2s' }}>MODIFY INVOICE</button>
                   ) : (
-                    <div style={{textAlign: 'center', padding: '18px', backgroundColor: 'rgba(16, 185, 129, 0.1)', borderRadius: '18px', color: '#10b981', fontWeight: 950, fontSize: '18px' }}>SUCCESSFULLY SETTLED</div>
+                    <div style={{textAlign: 'center', padding: '18px', backgroundColor: 'rgba(255, 255, 255, 0.2)', borderRadius: '18px', color: '#ffffff', fontWeight: 950, fontSize: '18px' }}>SUCCESSFULLY SETTLED</div>
                   )}
                 </div>
               </div>
@@ -1709,7 +1764,7 @@ const OrderModal = ({ table, onClose, initialMenu, allTables: passedTables, floo
                     left: 'calc((100% - 380px) / 2)',
                     transform: 'translateX(-50%)',
                     zIndex: 100,
-                    backgroundColor: 'rgba(15, 23, 42, 0.85)',
+                    backgroundColor: 'var(--bg-card)',
                     border: '1px solid rgba(56, 189, 248, 0.45)',
                     borderRadius: '50%',
                     width: '44px',
@@ -2122,24 +2177,24 @@ const OrderModal = ({ table, onClose, initialMenu, allTables: passedTables, floo
                           )}
 
                          {selectedPaymentMethod === 'credit' && (
-                           <div style={{ marginTop: '20px', display: 'flex', flexDirection: 'column', gap: '16px', textAlign: 'left' }}>
-                             <div style={{ display: 'flex', gap: '12px' }}>
+                           <div style={{ marginTop: '4px', display: 'flex', flexDirection: 'column', gap: '10px', textAlign: 'left' }}>
+                             {/* Compact Customer / Vendor segmented toggle */}
+                             <div style={{ display: 'flex', gap: '4px', padding: '3px', borderRadius: '9px', backgroundColor: 'var(--bg-card)', border: '1px solid var(--bg-border)' }}>
                                <button 
                                  type="button" 
                                  className="btn-no-override"
                                  onClick={() => setPartyType('customer')}
                                  style={{ 
                                    flex: 1, 
-                                   padding: '16px', 
-                                   borderRadius: '20px', 
-                                   fontSize: '15px', 
-                                   fontWeight: 900, 
-                                   backgroundColor: partyType === 'customer' ? '#0ea5e9' : 'white', 
-                                   color: partyType === 'customer' ? 'white' : '#475569', 
-                                   border: '2px solid ' + (partyType === 'customer' ? '#0ea5e9' : '#cbd5e1'), 
+                                   padding: '7px 10px', 
+                                   borderRadius: '6px', 
+                                   fontSize: '12px', 
+                                   fontWeight: 700, 
+                                   backgroundColor: partyType === 'customer' ? '#0ea5e9' : 'transparent', 
+                                   color: partyType === 'customer' ? '#ffffff' : 'var(--text-secondary)', 
+                                   border: 'none', 
                                    cursor: 'pointer', 
-                                   transition: 'all 0.2s',
-                                   boxShadow: partyType === 'customer' ? '0 8px 16px rgba(14, 165, 233, 0.15)' : 'none'
+                                   transition: 'all 0.15s'
                                  }}
                                >
                                  Customer
@@ -2147,19 +2202,18 @@ const OrderModal = ({ table, onClose, initialMenu, allTables: passedTables, floo
                                <button 
                                  type="button" 
                                  className="btn-no-override"
-                                 onClick={() => setPartyType('vendor')}
+                                 onClick={() => { setPartyType('vendor'); setIsSavedCustomerOpen(false); }}
                                  style={{ 
                                    flex: 1, 
-                                   padding: '16px', 
-                                   borderRadius: '20px', 
-                                   fontSize: '15px', 
-                                   fontWeight: 900, 
-                                   backgroundColor: partyType === 'vendor' ? '#0ea5e9' : 'white', 
-                                   color: partyType === 'vendor' ? 'white' : '#475569', 
-                                   border: '2px solid ' + (partyType === 'vendor' ? '#0ea5e9' : '#cbd5e1'), 
+                                   padding: '7px 10px', 
+                                   borderRadius: '6px', 
+                                   fontSize: '12px', 
+                                   fontWeight: 700, 
+                                   backgroundColor: partyType === 'vendor' ? '#0ea5e9' : 'transparent', 
+                                   color: partyType === 'vendor' ? '#ffffff' : 'var(--text-secondary)', 
+                                   border: 'none', 
                                    cursor: 'pointer', 
-                                   transition: 'all 0.2s',
-                                   boxShadow: partyType === 'vendor' ? '0 8px 16px rgba(14, 165, 233, 0.15)' : 'none'
+                                   transition: 'all 0.15s'
                                  }}
                                >
                                  Vendor
@@ -2167,64 +2221,255 @@ const OrderModal = ({ table, onClose, initialMenu, allTables: passedTables, floo
                              </div>
  
                              {partyType === 'customer' ? (
-                               <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
-                                 <input 
-                                   placeholder="Customer Name"
-                                   value={customerName}
-                                   onChange={e => setCustomerName(e.target.value)}
-                                   style={{ 
-                                     padding: '16px 20px', 
-                                     borderRadius: '20px', 
-                                     border: '2px solid #cbd5e1', 
-                                     backgroundColor: 'white', 
-                                     color: '#0f172a', 
-                                     fontWeight: 800, 
-                                     fontSize: '15px', 
-                                     outline: 'none', 
-                                     width: '100%', 
-                                     boxSizing: 'border-box',
-                                     transition: 'border-color 0.2s'
-                                   }}
-                                 />
-                                 <input 
-                                   placeholder="Mobile Number"
-                                   value={customerPhone}
-                                   onChange={e => setCustomerPhone(e.target.value)}
-                                   style={{ 
-                                     padding: '16px 20px', 
-                                     borderRadius: '20px', 
-                                     border: '2px solid #cbd5e1', 
-                                     backgroundColor: 'white', 
-                                     color: '#0f172a', 
-                                     fontWeight: 800, 
-                                     fontSize: '15px', 
-                                     outline: 'none', 
-                                     width: '100%', 
-                                     boxSizing: 'border-box',
-                                     transition: 'border-color 0.2s'
-                                   }}
-                                 />
+                               <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                                 {savedCustomers.length > 0 && (
+                                   <div ref={savedCustomerDropdownRef} style={{ position: 'relative' }}>
+                                     <button
+                                       type="button"
+                                       className="btn-no-override"
+                                       onClick={() => {
+                                         setIsSavedCustomerOpen(prev => {
+                                           if (!prev) setSavedCustomerSearch('');
+                                           return !prev;
+                                         });
+                                       }}
+                                       style={{
+                                         width: '100%',
+                                         padding: '8px 10px',
+                                         borderRadius: '8px',
+                                         border: `1px solid ${isSavedCustomerOpen ? '#0ea5e9' : 'var(--bg-border)'}`,
+                                         backgroundColor: 'var(--bg-card)',
+                                         color: selectedCustomerId ? 'var(--text-primary)' : 'var(--text-secondary)',
+                                         fontSize: '12px',
+                                         fontWeight: 600,
+                                         display: 'flex',
+                                         alignItems: 'center',
+                                         justifyContent: 'space-between',
+                                         gap: '8px',
+                                         cursor: 'pointer',
+                                         boxSizing: 'border-box',
+                                         textAlign: 'left'
+                                       }}
+                                     >
+                                       <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', flex: 1 }}>
+                                         {selectedCustomerId
+                                           ? (() => {
+                                               const sel = savedCustomers.find(c => String(c.customer_phone) === String(selectedCustomerId));
+                                               return sel ? `${sel.customer_name} (${sel.customer_phone})` : '-- Select Saved Customer --';
+                                             })()
+                                           : 'Select Saved Customer'}
+                                       </span>
+                                       <span style={{ display: 'flex', alignItems: 'center', gap: '4px', flexShrink: 0 }}>
+                                         {selectedCustomerId && (
+                                           <span
+                                             role="button"
+                                             aria-label="Clear selected customer"
+                                             onClick={(e) => {
+                                               e.stopPropagation();
+                                               setSelectedCustomerId('');
+                                               setCustomerName('');
+                                               setCustomerPhone('');
+                                             }}
+                                             style={{ display: 'inline-flex', alignItems: 'center', padding: '1px', color: 'var(--text-muted)', cursor: 'pointer' }}
+                                           >
+                                             <X size={13} />
+                                           </span>
+                                         )}
+                                         <ChevronDown size={14} style={{ color: 'var(--text-muted)', transform: isSavedCustomerOpen ? 'rotate(180deg)' : 'rotate(0deg)', transition: 'transform 0.15s' }} />
+                                       </span>
+                                     </button>
+
+                                     {isSavedCustomerOpen && (
+                                       <div
+                                         style={{
+                                           position: 'absolute',
+                                           top: 'calc(100% + 4px)',
+                                           left: 0,
+                                           right: 0,
+                                           zIndex: 80,
+                                           backgroundColor: 'var(--bg-card)',
+                                           border: '1px solid var(--bg-border)',
+                                           borderRadius: '10px',
+                                           boxShadow: '0 14px 32px rgba(0, 0, 0, 0.28)',
+                                           overflow: 'hidden',
+                                           display: 'flex',
+                                           flexDirection: 'column'
+                                         }}
+                                       >
+                                         {/* Search Box at Top */}
+                                         <div style={{ padding: '7px', borderBottom: '1px solid var(--bg-border)', backgroundColor: 'var(--bg-base)', position: 'relative' }}>
+                                           <Search size={13} style={{ position: 'absolute', left: '15px', top: '50%', transform: 'translateY(-50%)', color: 'var(--text-muted)', pointerEvents: 'none' }} />
+                                           <input
+                                             ref={savedCustomerSearchRef}
+                                             type="text"
+                                             value={savedCustomerSearch}
+                                             onChange={e => setSavedCustomerSearch(e.target.value)}
+                                             placeholder="Search name or mobile..."
+                                             style={{
+                                               width: '100%',
+                                               padding: '6px 26px 6px 28px',
+                                               borderRadius: '6px',
+                                               border: '1px solid var(--bg-border)',
+                                               backgroundColor: 'var(--bg-card)',
+                                               color: 'var(--text-primary)',
+                                               fontSize: '12px',
+                                               fontWeight: 500,
+                                               outline: 'none',
+                                               boxSizing: 'border-box'
+                                             }}
+                                           />
+                                           {savedCustomerSearch && (
+                                             <button
+                                               type="button"
+                                               onClick={() => { setSavedCustomerSearch(''); savedCustomerSearchRef.current?.focus(); }}
+                                               style={{ position: 'absolute', right: '13px', top: '50%', transform: 'translateY(-50%)', background: 'none', border: 'none', padding: 0, cursor: 'pointer', color: 'var(--text-muted)', display: 'flex' }}
+                                             >
+                                               <X size={12} />
+                                             </button>
+                                           )}
+                                         </div>
+
+                                         {/* Scrollable List showing 10-12+ customers */}
+                                         <div style={{ maxHeight: '360px', overflowY: 'auto', padding: '4px' }}>
+                                           {filteredSavedCustomers.length === 0 ? (
+                                             <div style={{ padding: '12px 10px', textAlign: 'center', fontSize: '12px', color: 'var(--text-muted)' }}>
+                                               No matching customer found
+                                             </div>
+                                           ) : (
+                                             filteredSavedCustomers.map(c => {
+                                               const isSelected = String(selectedCustomerId) === String(c.customer_phone);
+                                               return (
+                                                 <button
+                                                   key={c.customer_phone}
+                                                   type="button"
+                                                   onClick={() => {
+                                                     setSelectedCustomerId(c.customer_phone);
+                                                     setCustomerName(c.customer_name || '');
+                                                     setCustomerPhone(c.customer_phone || '');
+                                                     setSavedCustomerSearch('');
+                                                     setIsSavedCustomerOpen(false);
+                                                   }}
+                                                   style={{
+                                                     width: '100%',
+                                                     padding: '6px 8px',
+                                                     borderRadius: '6px',
+                                                     border: 'none',
+                                                     backgroundColor: isSelected ? 'rgba(14, 165, 233, 0.14)' : 'transparent',
+                                                     color: 'var(--text-primary)',
+                                                     display: 'flex',
+                                                     alignItems: 'center',
+                                                     justifyContent: 'space-between',
+                                                     gap: '8px',
+                                                     cursor: 'pointer',
+                                                     textAlign: 'left',
+                                                     fontSize: '12px',
+                                                     lineHeight: 1.25
+                                                   }}
+                                                   onMouseEnter={e => { if (!isSelected) e.currentTarget.style.backgroundColor = 'var(--bg-base)'; }}
+                                                   onMouseLeave={e => { if (!isSelected) e.currentTarget.style.backgroundColor = 'transparent'; }}
+                                                 >
+                                                   <span style={{ display: 'flex', alignItems: 'center', gap: '6px', minWidth: 0, flex: 1 }}>
+                                                     <span style={{ fontWeight: isSelected ? 700 : 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                                                       {c.customer_name}
+                                                     </span>
+                                                     <span style={{ fontSize: '11px', color: 'var(--text-muted)', fontWeight: 500, whiteSpace: 'nowrap', flexShrink: 0 }}>
+                                                       {c.customer_phone}
+                                                     </span>
+                                                   </span>
+                                                   {isSelected && <Check size={13} color="#0ea5e9" style={{ flexShrink: 0 }} />}
+                                                 </button>
+                                               );
+                                             })
+                                           )}
+                                         </div>
+                                         <div style={{ padding: '4px 10px', borderTop: '1px solid var(--bg-border)', backgroundColor: 'var(--bg-base)', fontSize: '10px', fontWeight: 600, color: 'var(--text-muted)', display: 'flex', justifyContent: 'space-between' }}>
+                                           <span>{filteredSavedCustomers.length} customer{filteredSavedCustomers.length === 1 ? '' : 's'}</span>
+                                           <span>Esc to close</span>
+                                         </div>
+                                       </div>
+                                     )}
+                                   </div>
+                                 )}
+                                 <div style={{ display: 'flex', flexDirection: 'column', gap: '3px' }}>
+                                   <label style={{ fontSize: '10px', fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.04em' }}>Customer Name</label>
+                                   <input 
+                                     placeholder="Enter customer name"
+                                     value={customerName}
+                                     onChange={e => setCustomerName(e.target.value)}
+                                     style={{ 
+                                       padding: '8px 10px', 
+                                       borderRadius: '8px', 
+                                       border: '1px solid var(--bg-border)', 
+                                       backgroundColor: 'var(--bg-card)', 
+                                       color: 'var(--text-primary)', 
+                                       fontWeight: 600, 
+                                       fontSize: '12.5px', 
+                                       outline: 'none', 
+                                       width: '100%', 
+                                       boxSizing: 'border-box'
+                                     }}
+                                   />
+                                 </div>
+                                 <div style={{ display: 'flex', flexDirection: 'column', gap: '3px' }}>
+                                   <label style={{ fontSize: '10px', fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.04em' }}>Mobile Number</label>
+                                   <input 
+                                     placeholder="Enter mobile number"
+                                     value={customerPhone}
+                                     onChange={async (e) => {
+                                       const val = e.target.value;
+                                       setCustomerPhone(val);
+                                       const match = savedCustomers.find(c => String(c.customer_phone) === val.trim());
+                                       if (match) {
+                                         setSelectedCustomerId(match.customer_phone);
+                                         if (!customerName) setCustomerName(match.customer_name);
+                                       } else {
+                                         setSelectedCustomerId('');
+                                       }
+                                       if (val.trim().length >= 10 && !match) {
+                                         try {
+                                           const res = await api.get('/credit/customers/lookup', { params: { phone: val.trim() } });
+                                           if (res.data && res.data.customer_name && !customerName) {
+                                             setCustomerName(res.data.customer_name);
+                                             toast.success(`Found customer: ${res.data.customer_name}`, { id: 'cust-lookup' });
+                                           }
+                                         } catch (err) {}
+                                       }
+                                     }}
+                                     style={{ 
+                                       padding: '8px 10px', 
+                                       borderRadius: '8px', 
+                                       border: '1px solid var(--bg-border)', 
+                                       backgroundColor: 'var(--bg-card)', 
+                                       color: 'var(--text-primary)', 
+                                       fontWeight: 600, 
+                                       fontSize: '12.5px', 
+                                       outline: 'none', 
+                                       width: '100%', 
+                                       boxSizing: 'border-box'
+                                     }}
+                                   />
+                                 </div>
                                </div>
                              ) : (
-                                <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+                                <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                                  <label style={{ fontSize: '10px', fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.04em' }}>Vendor</label>
                                   {vendors.length === 0 ? (
-                                    <div style={{ color: '#64748b', fontSize: '14px', textAlign: 'center', padding: '16px', backgroundColor: 'white', borderRadius: '16px', border: '1px dashed #cbd5e1' }}>No vendors registered.</div>
+                                    <div style={{ color: 'var(--text-muted)', fontSize: '12px', textAlign: 'center', padding: '10px', backgroundColor: 'var(--bg-card)', borderRadius: '8px', border: '1px dashed var(--bg-border)' }}>No vendors registered.</div>
                                   ) : (
                                     <select 
                                       value={selectedVendorId || ''} 
                                       onChange={(e) => setSelectedVendorId(e.target.value)}
                                       style={{
-                                        padding: '16px 20px', 
-                                        borderRadius: '20px', 
-                                        border: '2px solid #cbd5e1', 
-                                        backgroundColor: 'white', 
-                                        color: '#0f172a', 
-                                        fontWeight: 800, 
-                                        fontSize: '15px', 
+                                        padding: '8px 10px', 
+                                        borderRadius: '8px', 
+                                        border: '1px solid var(--bg-border)', 
+                                        backgroundColor: 'var(--bg-card)', 
+                                        color: 'var(--text-primary)', 
+                                        fontWeight: 600, 
+                                        fontSize: '12.5px', 
                                         outline: 'none', 
                                         width: '100%', 
                                         boxSizing: 'border-box',
-                                        transition: 'border-color 0.2s',
                                         cursor: 'pointer'
                                       }}
                                     >
@@ -2236,29 +2481,6 @@ const OrderModal = ({ table, onClose, initialMenu, allTables: passedTables, floo
                                   )}
                                 </div>
                               )}
- 
-                             <button 
-                               type="button"
-                               className="btn-no-override"
-                               onClick={() => confirmPayment('credit')}
-                               style={{ 
-                                 width: '100%', 
-                                 padding: '18px', 
-                                 borderRadius: '20px', 
-                                 backgroundColor: '#10b981', 
-                                 color: 'white', 
-                                 border: 'none', 
-                                 cursor: 'pointer', 
-                                 fontWeight: '900', 
-                                 fontSize: '15px', 
-                                 boxShadow: '0 8px 20px rgba(16, 185, 129, 0.2)', 
-                                 textTransform: 'uppercase', 
-                                 marginTop: '8px',
-                                 transition: 'transform 0.1s'
-                               }}
-                             >
-                               Settle Without Print
-                             </button>
                            </div>
                          )}
                        </div>
@@ -2266,33 +2488,44 @@ const OrderModal = ({ table, onClose, initialMenu, allTables: passedTables, floo
                   </div>
  
                   {user?.whatsAppBillingEnabled && selectedPaymentMethod !== 'credit' && (
-                     <div style={{ backgroundColor: 'var(--bg-card)', padding: '16px 20px', borderRadius: '20px', display: 'flex', alignItems: 'center', gap: '12px', border: '1px solid var(--bg-border)' }}>
-                        <Phone size={18} style={{ color: 'var(--text-muted)' }} />
+                     <div style={{ backgroundColor: 'var(--bg-card)', padding: '10px 12px', borderRadius: '10px', display: 'flex', alignItems: 'center', gap: '8px', border: '1px solid var(--bg-border)' }}>
+                        <Phone size={15} style={{ color: 'var(--text-muted)' }} />
                         <input 
                            placeholder="Enter Mobile No" 
                            value={customerPhone} 
                            onChange={(e) => setCustomerPhone(e.target.value)}
-                           style={{ border: 'none', width: '100%', outline: 'none', fontWeight: 800, fontSize: '15px', background: 'transparent', color: 'var(--text-primary)' }}
+                           style={{ border: 'none', width: '100%', outline: 'none', fontWeight: 600, fontSize: '13px', background: 'transparent', color: 'var(--text-primary)' }}
                         />
                      </div>
                    )}
 
-                  <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
-                     <button onClick={printBill} style={{flex: 1, minWidth: '100px', padding: '12px 8px', borderRadius: '12px', backgroundColor: '#3b82f6', color: 'white', border: 'none', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px', fontWeight: '800', fontSize: '13px', boxShadow: '0 4px 12px rgba(59, 130, 246, 0.2)', transition: 'background-color 0.2s', whiteSpace: 'nowrap' }}>
-                        <Printer size={16} /> {!billData.is_paid ? 'Print' : 'Re-Print'}
+                  <div style={{ display: 'flex', gap: '8px', flexWrap: 'nowrap' }}>
+                     {selectedPaymentMethod === 'credit' && !billData.is_paid && (
+                       <button
+                         type="button"
+                         className="btn-no-override"
+                         onClick={() => confirmPayment('credit')}
+                         style={{ flex: 1.25, padding: '10px 8px', borderRadius: '8px', backgroundColor: '#10b981', color: '#ffffff', border: 'none', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '5px', fontWeight: 700, fontSize: '12px', whiteSpace: 'nowrap' }}
+                       >
+                         <CheckCircle size={14} /> Settle (No Print)
+                       </button>
+                     )}
+                     <button onClick={printBill} style={{ flex: 1, padding: '10px 8px', borderRadius: '8px', backgroundColor: '#3b82f6', color: 'white', border: 'none', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '5px', fontWeight: 700, fontSize: '12px', whiteSpace: 'nowrap' }}>
+                        <Printer size={14} /> {!billData.is_paid ? 'Print' : 'Re-Print'}
                      </button>
                      {settleWithoutPrintEnabled && selectedPaymentMethod !== 'credit' && (
-                       <button onClick={settleWithoutPrint} style={{ flex: 1, minWidth: '100px', padding: '12px 8px', borderRadius: '12px', backgroundColor: '#10b981', color: 'white', border: 'none', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px', fontWeight: '800', fontSize: '13px', boxShadow: '0 4px 12px rgba(16, 185, 129, 0.2)', whiteSpace: 'nowrap' }}>
-                          <CheckCircle size={16} /> Settle Only
+                       <button onClick={settleWithoutPrint} style={{ flex: 1, padding: '10px 8px', borderRadius: '8px', backgroundColor: '#10b981', color: 'white', border: 'none', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '5px', fontWeight: 700, fontSize: '12px', whiteSpace: 'nowrap' }}>
+                          <CheckCircle size={14} /> Settle Only
                        </button>
                      )}
                      {user?.whatsAppBillingEnabled && selectedPaymentMethod !== 'credit' && (
-                       <button onClick={shareViaWhatsApp} style={{ flex: 1, minWidth: '100px', padding: '12px 8px', borderRadius: '12px', backgroundColor: '#22c55e', color: 'white', border: 'none', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px', fontWeight: '800', fontSize: '13px', boxShadow: '0 4px 12px rgba(34, 197, 94, 0.2)', whiteSpace: 'nowrap' }}>
-                          <MessageCircle size={16} /> WhatsApp
+                       <button onClick={shareViaWhatsApp} style={{ flex: 1, padding: '10px 8px', borderRadius: '8px', backgroundColor: '#22c55e', color: 'white', border: 'none', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '5px', fontWeight: 700, fontSize: '12px', whiteSpace: 'nowrap' }}>
+                          <MessageCircle size={14} /> WhatsApp
                        </button>
                      )}
                  </div>
              </div>
+            </div>
           </div>
         </div>
       )}

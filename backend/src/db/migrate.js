@@ -13,6 +13,7 @@ const syncSchema = async () => {
                 email VARCHAR(255) UNIQUE NOT NULL,
                 password VARCHAR(255) NOT NULL,
                 role VARCHAR(20) DEFAULT 'owner',
+                can_settle_bill BOOLEAN DEFAULT false,
                 hotel_id INTEGER,
                 created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
             )`,
@@ -334,6 +335,7 @@ const syncSchema = async () => {
             "UPDATE order_items SET max_quantity = quantity WHERE max_quantity IS NULL OR max_quantity = 0",
             "WITH duplicates AS (SELECT id, ROW_NUMBER() OVER (PARTITION BY order_id, menu_item_id ORDER BY created_at) as rn FROM order_items WHERE menu_item_id IS NOT NULL) DELETE FROM order_items WHERE id IN (SELECT id FROM duplicates WHERE rn > 1)",
             "ALTER TABLE users ADD COLUMN IF NOT EXISTS role VARCHAR(20) DEFAULT 'owner'",
+            "ALTER TABLE users ADD COLUMN IF NOT EXISTS can_settle_bill BOOLEAN DEFAULT false",
             "ALTER TABLE hotels ADD COLUMN IF NOT EXISTS owner_id INTEGER",
             "ALTER TABLE hotels ADD COLUMN IF NOT EXISTS phone VARCHAR(20)",
             "ALTER TABLE hotels ADD COLUMN IF NOT EXISTS location TEXT",
@@ -536,7 +538,8 @@ const syncSchema = async () => {
                         ['app_language', "TEXT DEFAULT 'en'"],
                         ['menu_language', 'TEXT'],
                         ['print_lang_kot', "TEXT DEFAULT 'en'"],
-                        ['print_lang_bill', "TEXT DEFAULT 'en'"]
+                        ['print_lang_bill', "TEXT DEFAULT 'en'"],
+                        ['can_settle_bill', 'BOOLEAN DEFAULT 0']
                     ],
                     hotels: [
                         ['owner_id', 'INTEGER'],
@@ -760,6 +763,7 @@ const syncSchema = async () => {
                         UPDATE users SET app_language = 'en' WHERE app_language IS NULL;
                         UPDATE users SET print_lang_kot = 'en' WHERE print_lang_kot IS NULL;
                         UPDATE users SET print_lang_bill = 'en' WHERE print_lang_bill IS NULL;
+                        UPDATE users SET can_settle_bill = 0 WHERE can_settle_bill IS NULL;
                         UPDATE bills SET cgst = 0 WHERE cgst IS NULL;
                         UPDATE bills SET sgst = 0 WHERE sgst IS NULL;
                         UPDATE bills SET round_off = 0 WHERE round_off IS NULL;
