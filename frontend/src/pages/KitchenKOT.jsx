@@ -5,6 +5,7 @@ import { playInternalChime } from '../components/Layout';
 import { useAuth } from '../context/AuthContext';
 import { useLanguage } from '../context/LanguageContext';
 import { getMenuLanguage, getLocalizedItemName } from '../utils/languageHelpers';
+import { formatDateTimeDDMMYYYY } from '../utils/dateFormat';
 import { 
   ChefHat, 
   Clock, 
@@ -124,22 +125,7 @@ const KitchenKOT = () => {
     };
 
     const formatDateTime = (timestamp) => {
-        if (!timestamp) return 'N/A';
-        const date = new Date(timestamp);
-        const day = String(date.getDate()).padStart(2, '0');
-        const month = String(date.getMonth() + 1).padStart(2, '0');
-        const year = date.getFullYear();
-        const minutes = String(date.getMinutes()).padStart(2, '0');
-        const seconds = String(date.getSeconds()).padStart(2, '0');
-        let ampm = 'AM';
-        let displayHours = date.getHours();
-        if (displayHours >= 12) {
-            ampm = 'PM';
-            if (displayHours > 12) displayHours -= 12;
-        }
-        if (displayHours === 0) displayHours = 12;
-        const displayHoursStr = String(displayHours).padStart(2, '0');
-        return `${day}/${month}/${year} ${displayHoursStr}:${minutes}:${seconds} ${ampm}`;
+        return formatDateTimeDDMMYYYY(timestamp, { includeSeconds: true, includeComma: false });
     };
 
     const filteredOrders = useMemo(() => {

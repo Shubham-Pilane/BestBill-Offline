@@ -1,5 +1,6 @@
 import pdfMake from 'pdfmake/build/pdfmake';
 import pdfFonts from 'pdfmake/build/vfs_fonts';
+import { formatDateDDMMYYYY, formatDateTimeDDMMYYYY, formatTime12Hr } from './dateFormat';
 
 if (pdfFonts && pdfFonts.pdfMake) {
   pdfMake.vfs = pdfFonts.pdfMake.vfs;
@@ -75,8 +76,8 @@ export const createBillPDFDocDefinition = (billData, hotelInfo = {}) => {
   const billId = billData.bill_number || billData.billNumber || billData.id || billData.bill_id || 'N/A';
   const rawTableOrRoom = billData.table || billData.table_number || (billData.room_number ? (isMarathi ? `रूम ${billData.room_number}` : `Room ${billData.room_number}`) : (isMarathi ? 'काउंटर' : 'Counter'));
   const tableOrRoom = formatTableStringForBill(rawTableOrRoom, isMarathi);
-  const dateStr = billData.created_at ? new Date(billData.created_at).toLocaleDateString() : new Date().toLocaleDateString();
-  const timeStr = billData.created_at ? new Date(billData.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  const dateStr = formatDateDDMMYYYY(billData.created_at || Date.now());
+  const timeStr = formatTime12Hr(billData.created_at || Date.now());
   const paymentMethod = (billData.payment_method || 'Cash').toUpperCase();
   const isPaid = billData.is_paid === 1 || billData.is_paid === true;
   const paymentStatus = isPaid ? (isMarathi ? `जमा (${paymentMethod})` : `PAID (${paymentMethod})`) : (isMarathi ? 'प्रलंबित' : 'UNPAID');
@@ -313,16 +314,7 @@ export const shareBillPDFViaWhatsApp = (billData, hotelInfo = {}, customerPhone 
       const paymentMethod = billData.payment_method || 'CASH';
 
       const formatDate = (dateInput) => {
-        const d = new Date(dateInput);
-        const month = d.getMonth() + 1;
-        const day = d.getDate();
-        const year = d.getFullYear();
-        let hours = d.getHours();
-        const minutes = String(d.getMinutes()).padStart(2, '0');
-        const ampm = hours >= 12 ? 'PM' : 'AM';
-        hours = hours % 12;
-        hours = hours ? hours : 12;
-        return `${month}/${day}/${year} ${String(hours).padStart(2, '0')}:${minutes} ${ampm}`;
+        return formatDateTimeDDMMYYYY(dateInput, { includeComma: false });
       };
 
       let itemsText = '';

@@ -7,6 +7,7 @@ import { useAuth } from '../context/AuthContext';
 import { useLanguage } from '../context/LanguageContext';
 import { getMenuLanguage, getLocalizedItemName } from '../utils/languageHelpers';
 import EditBillModal from '../components/EditBillModal';
+import { formatDateDDMMYYYY, formatDateTimeDDMMYYYY } from '../utils/dateFormat';
 import pdfMake from 'pdfmake/build/pdfmake';
 import pdfFonts from 'pdfmake/build/vfs_fonts';
 
@@ -465,7 +466,7 @@ const BillingHistory = () => {
         let msg = `*--- ${user?.hotel_name?.toUpperCase() || 'BESTBILL'} RECEIPT ---*\n\n`;
         msg += `Table No: ${selectedBill.table_number}\n`;
         msg += `Bill No: #${selectedBill.bill_number || selectedBill.id}\n`;
-        msg += `Date: ${new Date(selectedBill.created_at).toLocaleDateString()} ${new Date(selectedBill.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}\n`;
+        msg += `Date: ${formatDateTimeDDMMYYYY(selectedBill.created_at, { includeComma: false })}\n`;
         msg += `\n*Items:*\n`;
         (selectedBill.items || []).filter(i => Number(i.quantity !== undefined ? i.quantity : (i.qty !== undefined ? i.qty : 0)) > 0).forEach(i => msg += `• ${i.name} x ${i.quantity || i.qty} = ₹${(i.price * (i.quantity || i.qty)).toFixed(2)}\n`);
         msg += `\n*------------------------*\n`;
@@ -506,9 +507,9 @@ const BillingHistory = () => {
 
         if (analyticsFilter === 'Today' || analyticsFilter === 'Custom' || analyticsFilter === 'Month') {
             if (analyticsFilter === 'Today') {
-                docDefinition.content.push({ text: `Date: ${new Date().toLocaleDateString()}`, margin: [0, 0, 0, 10] });
+                docDefinition.content.push({ text: `Date: ${formatDateDDMMYYYY(new Date())}`, margin: [0, 0, 0, 10] });
             } else if (analyticsFilter === 'Custom') {
-                docDefinition.content.push({ text: `Period: ${new Date(startDate).toLocaleDateString()} to ${new Date(endDate).toLocaleDateString()}`, margin: [0, 0, 0, 10] });
+                docDefinition.content.push({ text: `Period: ${formatDateDDMMYYYY(startDate)} to ${formatDateDDMMYYYY(endDate)}`, margin: [0, 0, 0, 10] });
             } else {
                 docDefinition.content.push({ text: `Selected Month: ${monthsList.find(m => m.value === selectedMonth)?.label} ${selectedYear}`, margin: [0, 0, 0, 10] });
             }
@@ -1022,7 +1023,7 @@ const BillingHistory = () => {
                                     currentBills.map(bill => (
                                         <tr key={bill.id} style={{ transition: 'background-color 0.2s' }} onMouseOver={e => e.currentTarget.style.backgroundColor = 'var(--bg-base)'} onMouseOut={e => e.currentTarget.style.backgroundColor = 'transparent'}>
                                             <td style={tdStyle}>#{bill.bill_number || bill.id}</td>
-                                            <td style={tdStyle}>{new Date(bill.created_at).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}</td>
+                                            <td style={tdStyle}>{formatDateTimeDDMMYYYY(bill.created_at)}</td>
                                             <td style={tdStyle}>
                                                 <span style={{ padding: '4px 8px', borderRadius: '4px', fontSize: '12px', fontWeight: 800, backgroundColor: isParcel(bill.table_number) ? 'rgba(245, 158, 11, 0.1)' : 'rgba(14, 165, 233, 0.1)', color: isParcel(bill.table_number) ? '#f59e0b' : '#0ea5e9' }}>
                                                     {isParcel(bill.table_number) ? 'PARCEL' : 'DINE-IN'}
@@ -1320,7 +1321,7 @@ const BillingHistory = () => {
                             <span>TABLE NO: {selectedBill.table_number}</span>
                             <span>BILL NO: #{selectedBill.bill_number || selectedBill.id}</span>
                         </div>
-                        <div style={{ fontSize: '13px', color: selectedBill.is_paid ? 'white' : 'var(--text-muted)' }}>DATE: {new Date(selectedBill.created_at).toLocaleDateString()} {new Date(selectedBill.created_at).toLocaleTimeString()}</div>
+                        <div style={{ fontSize: '13px', color: selectedBill.is_paid ? 'white' : 'var(--text-muted)' }}>DATE: {formatDateTimeDDMMYYYY(selectedBill.created_at, { includeSeconds: true, includeComma: false })}</div>
                         </div>
 
                         <div style={{ marginBottom: '24px' }}>

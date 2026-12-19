@@ -10,6 +10,7 @@ import { useTheme } from '../context/ThemeContext';
 import SwapModal from '../components/SwapModal';
 import TableCardSizeToggle from '../components/TableCardSizeToggle';
 import SectionReorderButtons, { swapSectionOrderInTables } from '../components/SectionReorderButtons';
+import { formatDateDDMMYYYY, formatWeekdayDateDDMMYYYY } from '../utils/dateFormat';
 
 const Dashboard = () => {
   const { user } = useAuth();
@@ -474,7 +475,7 @@ const Dashboard = () => {
           <div className="mobile-hidden" style={{ display: 'flex', flexDirection: 'column', gap: '4px', alignItems: 'flex-end' }}>
             <span style={{ fontSize: '10px', fontWeight: 900, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.1em' }}>Current Date</span>
             <span style={{fontSize: 'clamp(13px, 1.25vw, 16px)', fontWeight: 800, color: 'var(--text-primary)', whiteSpace: 'nowrap' }}>
-              {new Date().toLocaleDateString('en-US', { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' })}
+              {formatWeekdayDateDDMMYYYY(new Date())}
             </span>
           </div>
 
@@ -509,7 +510,7 @@ const Dashboard = () => {
                   <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
                     <span style={{ color: 'var(--text-muted)', fontSize: '9px', fontWeight: 900, textTransform: 'uppercase', letterSpacing: '0.05em' }}>Expires:</span>
                     <span style={{ color: 'var(--text-primary)', fontWeight: 800 }}>
-                      {subStatus.expiresAt ? new Date(subStatus.expiresAt).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : 'N/A'}
+                      {subStatus.expiresAt ? formatDateDDMMYYYY(subStatus.expiresAt) : 'N/A'}
                     </span>
                   </div>
                   <div style={{ width: '4px', height: '4px', borderRadius: '50%', backgroundColor: 'var(--bg-border)' }}></div>

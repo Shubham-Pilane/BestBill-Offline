@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react';
 import api from '../services/api';
 import { toast } from 'react-hot-toast';
 import ConfirmModal from '../components/ConfirmModal';
+import { formatDateDDMMYYYY, formatDateTimeDDMMYYYY } from '../utils/dateFormat';
 import { 
     Receipt, 
     Plus, 
@@ -552,7 +553,7 @@ const ExpenseManagement = () => {
                                         expenses.map(exp => (
                                             <tr key={exp.id} style={{ transition: 'background-color 0.15s' }}>
                                                 <td style={tdStyle}>
-                                                    {new Date(exp.expense_date).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })}
+                                                    {formatDateDDMMYYYY(exp.expense_date)}
                                                 </td>
                                                 <td style={{ ...tdStyle, color: 'var(--text-primary)', fontWeight: 800 }}>
                                                     {exp.title}
@@ -724,7 +725,7 @@ const ExpenseManagement = () => {
                                                 ₹{parseFloat(ven.total_amount || 0).toFixed(2)}
                                             </td>
                                             <td style={tdStyle}>
-                                                {ven.last_expense_date ? new Date(ven.last_expense_date).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }) : 'N/A'}
+                                                {ven.last_expense_date ? formatDateDDMMYYYY(ven.last_expense_date) : 'N/A'}
                                             </td>
                                             <td style={{ ...tdStyle, textAlign: 'right' }}>
                                                 <button 
@@ -798,7 +799,7 @@ const ExpenseManagement = () => {
                                                 ₹{parseFloat(sal.amount || 0).toFixed(2)}
                                             </td>
                                             <td style={tdStyle}>
-                                                {sal.expense_date && !isNaN(new Date(sal.expense_date).getTime()) ? new Date(sal.expense_date).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }) : 'N/A'}
+                                                {sal.expense_date ? formatDateDDMMYYYY(sal.expense_date) : 'N/A'}
                                             </td>
                                             <td style={tdStyle}>
                                                 <span style={{
@@ -1142,7 +1143,7 @@ const ExpenseManagement = () => {
                                 selectedVendorDetail.expenses.map((entry, idx) => (
                                     <div key={entry.id || idx} style={{ backgroundColor: 'var(--bg-base)', padding: '16px', borderRadius: '14px', border: '1px solid var(--bg-border)', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                                         <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
-                                            <span style={{ fontSize: '11px', fontWeight: 900, color: '#0ea5e9', textTransform: 'uppercase' }}>ENTRY #{idx + 1} • {new Date(entry.expense_date).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })}</span>
+                                            <span style={{ fontSize: '11px', fontWeight: 900, color: '#0ea5e9', textTransform: 'uppercase' }}>ENTRY #{idx + 1} • {formatDateDDMMYYYY(entry.expense_date)}</span>
                                             <h4 style={{ margin: 0, fontSize: '15px', fontWeight: 900, color: 'var(--text-primary)' }}>{entry.title}</h4>
                                             {entry.description && <p style={{ margin: 0, fontSize: '12px', color: 'var(--text-muted)', fontWeight: 600 }}>{entry.description}</p>}
                                             <span style={{ fontSize: '11px', color: 'var(--text-muted)', fontWeight: 700 }}>Paid via {entry.payment_method}</span>
@@ -1212,7 +1213,7 @@ const ExpenseManagement = () => {
                                 <div>
                                     <span style={{ fontSize: '12px', color: 'var(--text-muted)', fontWeight: 800, textTransform: 'uppercase' }}>Expense Date</span>
                                     <div style={{ fontSize: '14px', fontWeight: 700, color: 'var(--text-primary)', marginTop: '2px' }}>
-                                        {new Date(selectedExpense.expense_date).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })}
+                                        {formatDateDDMMYYYY(selectedExpense.expense_date)}
                                     </div>
                                 </div>
 
@@ -1244,7 +1245,7 @@ const ExpenseManagement = () => {
                                 <div>
                                     <span style={{ fontSize: '12px', color: 'var(--text-muted)', fontWeight: 800, textTransform: 'uppercase' }}>Created Date & Time</span>
                                     <div style={{ fontSize: '13px', fontWeight: 700, color: 'var(--text-muted)', marginTop: '2px' }}>
-                                        {new Date(selectedExpense.created_at).toLocaleString()}
+                                        {formatDateTimeDDMMYYYY(selectedExpense.created_at, { includeSeconds: true })}
                                     </div>
                                 </div>
                             </div>

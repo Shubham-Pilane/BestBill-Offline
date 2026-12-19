@@ -12,6 +12,7 @@ import { useState, useEffect } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { useLanguage } from '../context/LanguageContext';
 import api from '../services/api';
+import { formatDateDDMMYYYY } from '../utils/dateFormat';
 import { toast } from 'react-hot-toast';
 import { User, Mail, Lock, ShieldCheck, Save, Eye, EyeOff, LayoutPanelLeft, UserCircle, Wallet, Users, Trash2, UserPlus, Fingerprint, MapPin, Percent, Upload, Image as ImageIcon, Printer, ChevronDown, Globe, Download, QrCode, KeyRound, CheckCircle2, RefreshCw, AlertTriangle } from 'lucide-react';
 import { QRCodeCanvas } from 'qrcode.react';
@@ -3068,7 +3069,7 @@ const Profile = () => {
                             </div>
                             {subscriptionInfo?.expiresAt && (
                                 <div style={{ fontSize: '13px', color: 'var(--text-muted)', display: 'flex', justifyContent: 'space-between', marginTop: '4px' }}>
-                                    <span>Expires: {new Date(subscriptionInfo.expiresAt).toLocaleDateString()}</span>
+                                    <span>Expires: {formatDateDDMMYYYY(subscriptionInfo.expiresAt)}</span>
                                     <span>{subscriptionInfo.daysRemaining} days remaining</span>
                                 </div>
                             )}

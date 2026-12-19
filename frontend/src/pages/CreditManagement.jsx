@@ -18,6 +18,7 @@ import {
   History
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
+import { formatDateDDMMYYYY, formatDateTimeDDMMYYYY } from '../utils/dateFormat';
 
 const CreditManagement = () => {
   const { user } = useAuth();
@@ -653,7 +654,7 @@ const CreditManagement = () => {
               ) : (
                 transactions.map(tx => (
                   <tr key={tx.id} style={{ transition: 'background-color 0.2s' }} onMouseOver={e => e.currentTarget.style.backgroundColor = 'var(--bg-base)'} onMouseOut={e => e.currentTarget.style.backgroundColor = 'transparent'}>
-                    <td style={tdStyle}>{new Date(tx.created_at).toLocaleDateString([], { dateStyle: 'medium' })}</td>
+                    <td style={tdStyle}>{formatDateDDMMYYYY(tx.created_at)}</td>
                     <td style={tdStyle}>
                       <span style={{ padding: '4px 8px', borderRadius: '4px', fontSize: '11px', fontWeight: 900, textTransform: 'uppercase', backgroundColor: tx.party_type === 'vendor' ? 'rgba(245, 158, 11, 0.1)' : 'rgba(56, 189, 248, 0.1)', color: tx.party_type === 'vendor' ? '#f59e0b' : '#38bdf8' }}>
                         {tx.party_type}
@@ -841,7 +842,7 @@ const CreditManagement = () => {
                       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderBottom: '1px dotted var(--bg-border)', paddingBottom: '12px' }}>
                         <div style={{ display: 'flex', alignItems: 'baseline', gap: '10px', flexWrap: 'wrap' }}>
                           <span style={{ fontSize: '16px', fontWeight: 900, color: 'var(--text-primary)' }}>Bill #{tx.bill_id || tx.id}</span>
-                          <span style={{ fontSize: '12px', color: 'var(--text-muted)', fontWeight: 600 }}>{new Date(tx.created_at).toLocaleString()}</span>
+                          <span style={{ fontSize: '12px', color: 'var(--text-muted)', fontWeight: 600 }}>{formatDateTimeDDMMYYYY(tx.created_at, { includeSeconds: true })}</span>
                         </div>
                         <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
                           <span style={{ 
@@ -893,7 +894,7 @@ const CreditManagement = () => {
                           {tx.payments.map((p, idx) => (
                             <div key={idx} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '3px 0', fontSize: '13px', fontWeight: 700, color: 'var(--text-primary)' }}>
                               <span>Paid ₹{parseFloat(p.amount_paid).toFixed(2)} via {p.payment_method?.toUpperCase() || 'CASH'}</span>
-                              <span style={{ color: 'var(--text-muted)', fontSize: '12px', fontWeight: 600 }}>{new Date(p.created_at).toLocaleDateString()}</span>
+                              <span style={{ color: 'var(--text-muted)', fontSize: '12px', fontWeight: 600 }}>{formatDateDDMMYYYY(p.created_at)}</span>
                             </div>
                           ))}
                         </div>
@@ -983,7 +984,7 @@ const CreditManagement = () => {
                       {txDetails.payments.map((p, idx) => (
                         <div key={idx} style={{ display: 'flex', justifyContent: 'space-between', fontSize: '12px', fontWeight: 700, marginBottom: '4px' }}>
                           <span>₹{parseFloat(p.amount_paid).toFixed(2)} paid via {p.payment_method?.toUpperCase()}</span>
-                          <span style={{ color: 'var(--text-muted)' }}>{new Date(p.created_at).toLocaleString()}</span>
+                          <span style={{ color: 'var(--text-muted)' }}>{formatDateTimeDDMMYYYY(p.created_at, { includeSeconds: true })}</span>
                         </div>
                       ))}
                     </div>
@@ -1018,50 +1019,59 @@ const CreditManagement = () => {
         const remainingAfter = Math.max(0, Math.round((settleTarget.maxAmount - effectivePay) * 100) / 100);
         const willBeFullSettle = isValidPay && remainingAfter <= 0.005;
 
+        const hasPrintAction = settleTarget.type === 'transaction' && settleTarget.billId;
+
         return (
-          <div style={{ position: 'fixed', inset: 0, backgroundColor: 'rgba(0,0,0,0.85)', zIndex: 3000, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '20px', backdropFilter: 'blur(10px)' }}>
-            <div style={{ backgroundColor: 'var(--bg-card)', padding: '26px', borderRadius: '24px', width: '100%', maxWidth: '500px', display: 'flex', flexDirection: 'column', gap: '16px', border: '1px solid var(--bg-border)', boxShadow: '0 30px 60px rgba(0,0,0,0.5)' }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '12px' }}>
+          <div style={{ position: 'fixed', inset: 0, backgroundColor: 'rgba(15, 23, 42, 0.72)', zIndex: 3000, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '16px', backdropFilter: 'blur(4px)' }}>
+            <div style={{ backgroundColor: 'var(--bg-card)', padding: '22px 24px', borderRadius: '14px', width: '100%', maxWidth: '450px', display: 'flex', flexDirection: 'column', gap: '14px', border: '1px solid var(--bg-border)', boxShadow: '0 20px 40px rgba(0,0,0,0.28)' }}>
+              {/* Header */}
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '12px', paddingBottom: '12px', borderBottom: '1px solid var(--bg-border)' }}>
                 <div>
-                  <h3 style={{ margin: 0, fontSize: '18px', fontWeight: 900, color: 'var(--text-primary)' }}>{settleTarget.title}</h3>
-                  <span style={{ fontSize: '12px', fontWeight: 700, color: 'var(--text-muted)' }}>
-                    Choose Full Settlement or record a Partial Payment
+                  <h3 style={{ margin: 0, fontSize: '16px', fontWeight: 700, color: 'var(--text-primary)' }}>{settleTarget.title}</h3>
+                  <span style={{ fontSize: '12px', color: 'var(--text-muted)' }}>
+                    Credit settlement
                   </span>
                 </div>
-                <button onClick={() => setShowSettleModal(false)} style={{ background: 'none', border: 'none', color: 'var(--text-muted)', cursor: 'pointer', padding: '4px' }}><X size={20}/></button>
+                <button
+                  type="button"
+                  onClick={() => setShowSettleModal(false)}
+                  style={{ background: 'none', border: 'none', color: 'var(--text-muted)', cursor: 'pointer', padding: '4px', display: 'flex', alignItems: 'center' }}
+                >
+                  <X size={18} />
+                </button>
               </div>
 
-              {/* 3-Metric Summary Strip */}
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '10px', padding: '12px', backgroundColor: 'var(--bg-base)', borderRadius: '14px', border: '1px solid var(--bg-border)' }}>
+              {/* Minimal Balance Summary */}
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '8px', padding: '10px 12px', backgroundColor: 'var(--bg-base)', borderRadius: '8px', border: '1px solid var(--bg-border)' }}>
                 <div>
-                  <div style={{ fontSize: '10px', fontWeight: 800, color: 'var(--text-muted)', textTransform: 'uppercase' }}>Pending Balance</div>
-                  <div style={{ fontSize: '16px', fontWeight: 900, color: '#f43f5e', marginTop: '2px' }}>₹{settleTarget.maxAmount.toFixed(2)}</div>
+                  <div style={{ fontSize: '11px', color: 'var(--text-muted)', fontWeight: 600 }}>Pending</div>
+                  <div style={{ fontSize: '14px', fontWeight: 700, color: 'var(--text-primary)', marginTop: '2px' }}>₹{settleTarget.maxAmount.toFixed(2)}</div>
                 </div>
                 <div>
-                  <div style={{ fontSize: '10px', fontWeight: 800, color: 'var(--text-muted)', textTransform: 'uppercase' }}>Paying Now</div>
-                  <div style={{ fontSize: '16px', fontWeight: 900, color: '#10b981', marginTop: '2px' }}>₹{effectivePay.toFixed(2)}</div>
+                  <div style={{ fontSize: '11px', color: 'var(--text-muted)', fontWeight: 600 }}>Paying Now</div>
+                  <div style={{ fontSize: '14px', fontWeight: 700, color: 'var(--text-primary)', marginTop: '2px' }}>₹{effectivePay.toFixed(2)}</div>
                 </div>
                 <div>
-                  <div style={{ fontSize: '10px', fontWeight: 800, color: 'var(--text-muted)', textTransform: 'uppercase' }}>Balance After</div>
-                  <div style={{ fontSize: '16px', fontWeight: 900, color: remainingAfter > 0.005 ? '#f59e0b' : '#10b981', marginTop: '2px' }}>₹{remainingAfter.toFixed(2)}</div>
+                  <div style={{ fontSize: '11px', color: 'var(--text-muted)', fontWeight: 600 }}>Remaining</div>
+                  <div style={{ fontSize: '14px', fontWeight: 700, color: 'var(--text-primary)', marginTop: '2px' }}>₹{remainingAfter.toFixed(2)}</div>
                 </div>
               </div>
 
-              {/* Settlement Mode Switch: Full Payment vs Partial Payment */}
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px', backgroundColor: 'var(--bg-base)', padding: '6px', borderRadius: '14px', border: '1px solid var(--bg-border)' }}>
+              {/* Settlement Type Tabs */}
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '4px', backgroundColor: 'var(--bg-base)', padding: '4px', borderRadius: '8px', border: '1px solid var(--bg-border)' }}>
                 <button
                   type="button"
                   onClick={() => handleSettlementModeChange('full')}
                   style={{
-                    padding: '10px 12px',
-                    borderRadius: '10px',
+                    padding: '8px 10px',
+                    borderRadius: '6px',
                     border: 'none',
                     cursor: 'pointer',
-                    fontWeight: 900,
-                    fontSize: '13px',
-                    backgroundColor: settlementMode === 'full' ? '#10b981' : 'transparent',
+                    fontWeight: 600,
+                    fontSize: '12px',
+                    backgroundColor: settlementMode === 'full' ? '#1e293b' : 'transparent',
                     color: settlementMode === 'full' ? '#ffffff' : 'var(--text-secondary)',
-                    transition: 'all 0.15s ease'
+                    transition: 'all 0.12s ease'
                   }}
                 >
                   Full Payment (₹{settleTarget.maxAmount.toFixed(2)})
@@ -1070,48 +1080,66 @@ const CreditManagement = () => {
                   type="button"
                   onClick={() => handleSettlementModeChange('partial')}
                   style={{
-                    padding: '10px 12px',
-                    borderRadius: '10px',
+                    padding: '8px 10px',
+                    borderRadius: '6px',
                     border: 'none',
                     cursor: 'pointer',
-                    fontWeight: 900,
-                    fontSize: '13px',
-                    backgroundColor: settlementMode === 'partial' ? '#f59e0b' : 'transparent',
+                    fontWeight: 600,
+                    fontSize: '12px',
+                    backgroundColor: settlementMode === 'partial' ? '#1e293b' : 'transparent',
                     color: settlementMode === 'partial' ? '#ffffff' : 'var(--text-secondary)',
-                    transition: 'all 0.15s ease'
+                    transition: 'all 0.12s ease'
                   }}
                 >
                   Partial Payment
                 </button>
               </div>
 
-              {/* Amount Entry (Locked/Displayed for Full, Editable + Quick Presets for Partial) */}
-              {settlementMode === 'partial' ? (
-                <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', padding: '14px', borderRadius: '14px', backgroundColor: 'rgba(245, 158, 11, 0.06)', border: '1px solid rgba(245, 158, 11, 0.25)' }}>
-                  <label style={{ fontSize: '11px', fontWeight: 800, color: '#f59e0b', textTransform: 'uppercase' }}>
-                    Enter Partial Payment Amount (₹)
-                  </label>
+              {/* Partial Amount Input */}
+              {settlementMode === 'partial' && (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                    <label style={{ fontSize: '12px', fontWeight: 600, color: 'var(--text-secondary)' }}>
+                      Partial Amount (₹)
+                    </label>
+                    {isValidPay && !willBeFullSettle && (
+                      <span style={{ fontSize: '11px', color: 'var(--text-muted)' }}>
+                        ₹{remainingAfter.toFixed(2)} will remain pending
+                      </span>
+                    )}
+                  </div>
                   <div style={{ position: 'relative' }}>
-                    <span style={{ position: 'absolute', left: '14px', top: '50%', transform: 'translateY(-50%)', fontSize: '18px', fontWeight: 900, color: '#f59e0b' }}>₹</span>
+                    <span style={{ position: 'absolute', left: '12px', top: '50%', transform: 'translateY(-50%)', fontSize: '14px', fontWeight: 600, color: 'var(--text-muted)' }}>₹</span>
                     <input
                       ref={partialAmountInputRef}
                       type="number"
                       step="0.01"
                       min="0.01"
                       max={settleTarget.maxAmount}
-                      placeholder={`Max ₹${settleTarget.maxAmount.toFixed(2)}`}
+                      placeholder={`Enter amount (< ₹${settleTarget.maxAmount.toFixed(2)})`}
                       value={settleAmount}
                       onWheel={e => e.target.blur()}
                       onChange={e => setSettleAmount(e.target.value)}
-                      style={{ width: '100%', padding: '12px 14px 12px 34px', borderRadius: '10px', border: isOverLimit ? '1.5px solid #f43f5e' : '1px solid var(--bg-border)', backgroundColor: 'var(--bg-card)', color: 'var(--text-primary)', fontWeight: 900, fontSize: '20px', outline: 'none', boxSizing: 'border-box' }}
+                      style={{
+                        width: '100%',
+                        padding: '9px 12px 9px 28px',
+                        borderRadius: '8px',
+                        border: isOverLimit ? '1px solid #dc2626' : '1px solid var(--bg-border)',
+                        backgroundColor: 'var(--bg-base)',
+                        color: 'var(--text-primary)',
+                        fontWeight: 600,
+                        fontSize: '15px',
+                        outline: 'none',
+                        boxSizing: 'border-box'
+                      }}
                     />
                   </div>
                   {isOverLimit && (
-                    <div style={{ fontSize: '12px', fontWeight: 800, color: '#f43f5e' }}>
-                      Amount cannot exceed pending balance of ₹{settleTarget.maxAmount.toFixed(2)}
-                    </div>
+                    <span style={{ fontSize: '11px', color: '#dc2626', fontWeight: 600 }}>
+                      Amount cannot exceed pending balance (₹{settleTarget.maxAmount.toFixed(2)}).
+                    </span>
                   )}
-                  <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', marginTop: '2px' }}>
+                  <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
                     {[0.25, 0.5, 0.75].map(pct => {
                       const preset = Math.round(settleTarget.maxAmount * pct * 100) / 100;
                       if (preset <= 0 || preset >= settleTarget.maxAmount) return null;
@@ -1120,7 +1148,16 @@ const CreditManagement = () => {
                           key={pct}
                           type="button"
                           onClick={() => setSettleAmount(String(preset))}
-                          style={{ padding: '5px 10px', borderRadius: '8px', border: '1px solid rgba(245, 158, 11, 0.35)', backgroundColor: 'var(--bg-card)', color: '#f59e0b', fontWeight: 800, fontSize: '11px', cursor: 'pointer' }}
+                          style={{
+                            padding: '4px 10px',
+                            borderRadius: '6px',
+                            border: '1px solid var(--bg-border)',
+                            backgroundColor: 'var(--bg-base)',
+                            color: 'var(--text-secondary)',
+                            fontWeight: 600,
+                            fontSize: '11px',
+                            cursor: 'pointer'
+                          }}
                         >
                           {Math.round(pct * 100)}% (₹{preset})
                         </button>
@@ -1128,51 +1165,41 @@ const CreditManagement = () => {
                     })}
                   </div>
                 </div>
-              ) : (
-                <div style={{ padding: '12px 16px', borderRadius: '12px', backgroundColor: 'rgba(16, 185, 129, 0.08)', border: '1px solid rgba(16, 185, 129, 0.25)', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                  <span style={{ fontSize: '12px', fontWeight: 800, color: '#10b981' }}>Paying Full Pending Balance</span>
-                  <span style={{ fontSize: '18px', fontWeight: 900, color: '#10b981' }}>₹{settleTarget.maxAmount.toFixed(2)}</span>
-                </div>
-              )}
-
-              {/* Live Result Status Banner */}
-              {isValidPay && (
-                <div style={{
-                  padding: '10px 14px',
-                  borderRadius: '10px',
-                  fontSize: '12px',
-                  fontWeight: 900,
-                  textTransform: 'uppercase',
-                  letterSpacing: '0.03em',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  gap: '8px',
-                  backgroundColor: willBeFullSettle ? 'rgba(16, 185, 129, 0.12)' : 'rgba(245, 158, 11, 0.12)',
-                  border: `1px solid ${willBeFullSettle ? 'rgba(16, 185, 129, 0.35)' : 'rgba(245, 158, 11, 0.35)'}`,
-                  color: willBeFullSettle ? '#10b981' : '#f59e0b'
-                }}>
-                  {willBeFullSettle
-                    ? 'Full Settlement — Credit will be marked SETTLED'
-                    : `Partial Payment — ₹${remainingAfter.toFixed(2)} will remain pending`}
-                </div>
               )}
 
               {/* Payment Mode */}
               <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-                <label style={{ fontSize: '11px', fontWeight: 800, color: 'var(--text-muted)', textTransform: 'uppercase' }}>Payment Mode</label>
-                <div style={{ display: 'flex', gap: '10px' }}>
+                <label style={{ fontSize: '12px', fontWeight: 600, color: 'var(--text-secondary)' }}>Payment Mode</label>
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' }}>
                   <button
                     type="button"
                     onClick={() => setSettlePaymentMethod('cash')}
-                    style={{ flex: 1, padding: '11px', borderRadius: '10px', border: settlePaymentMethod === 'cash' ? 'none' : '1px solid var(--bg-border)', backgroundColor: settlePaymentMethod === 'cash' ? '#10b981' : 'var(--bg-base)', color: settlePaymentMethod === 'cash' ? 'white' : 'var(--text-primary)', fontWeight: 900, cursor: 'pointer', fontSize: '12px', textTransform: 'uppercase' }}
+                    style={{
+                      padding: '9px 12px',
+                      borderRadius: '8px',
+                      border: settlePaymentMethod === 'cash' ? '1px solid #1e293b' : '1px solid var(--bg-border)',
+                      backgroundColor: settlePaymentMethod === 'cash' ? '#1e293b' : 'var(--bg-base)',
+                      color: settlePaymentMethod === 'cash' ? '#ffffff' : 'var(--text-primary)',
+                      fontWeight: 600,
+                      cursor: 'pointer',
+                      fontSize: '12px'
+                    }}
                   >
                     Cash
                   </button>
                   <button
                     type="button"
                     onClick={() => setSettlePaymentMethod('online')}
-                    style={{ flex: 1, padding: '11px', borderRadius: '10px', border: settlePaymentMethod === 'online' ? 'none' : '1px solid var(--bg-border)', backgroundColor: settlePaymentMethod === 'online' ? '#0ea5e9' : 'var(--bg-base)', color: settlePaymentMethod === 'online' ? 'white' : 'var(--text-primary)', fontWeight: 900, cursor: 'pointer', fontSize: '12px', textTransform: 'uppercase' }}
+                    style={{
+                      padding: '9px 12px',
+                      borderRadius: '8px',
+                      border: settlePaymentMethod === 'online' ? '1px solid #1e293b' : '1px solid var(--bg-border)',
+                      backgroundColor: settlePaymentMethod === 'online' ? '#1e293b' : 'var(--bg-base)',
+                      color: settlePaymentMethod === 'online' ? '#ffffff' : 'var(--text-primary)',
+                      fontWeight: 600,
+                      cursor: 'pointer',
+                      fontSize: '12px'
+                    }}
                   >
                     Online (UPI)
                   </button>
@@ -1181,54 +1208,52 @@ const CreditManagement = () => {
 
               {/* Notes */}
               <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-                <label style={{ fontSize: '11px', fontWeight: 800, color: 'var(--text-muted)', textTransform: 'uppercase' }}>Notes / Reference (Optional)</label>
+                <label style={{ fontSize: '12px', fontWeight: 600, color: 'var(--text-secondary)' }}>Notes / Reference (Optional)</label>
                 <input
                   placeholder={settlementMode === 'partial' ? 'e.g. Partial payment received' : 'e.g. Full credit cleared'}
                   value={settleNotes}
                   onChange={e => setSettleNotes(e.target.value)}
-                  style={{ width: '100%', padding: '10px 14px', borderRadius: '10px', border: '1px solid var(--bg-border)', backgroundColor: 'var(--bg-base)', color: 'var(--text-primary)', fontWeight: 700, fontSize: '13px', outline: 'none', boxSizing: 'border-box' }}
+                  style={{ width: '100%', padding: '9px 12px', borderRadius: '8px', border: '1px solid var(--bg-border)', backgroundColor: 'var(--bg-base)', color: 'var(--text-primary)', fontWeight: 500, fontSize: '13px', outline: 'none', boxSizing: 'border-box' }}
                 />
               </div>
 
               {/* Action Buttons */}
-              <div style={{ display: 'flex', gap: '10px', marginTop: '4px' }}>
+              <div style={{ display: 'flex', gap: '8px', marginTop: '4px', paddingTop: '12px', borderTop: '1px solid var(--bg-border)' }}>
                 <button
                   type="button"
                   onClick={() => handleExecuteSettlement(false)}
                   disabled={submittingSettle || !isValidPay}
                   style={{
                     flex: 1,
-                    padding: '13px',
-                    borderRadius: '12px',
-                    border: 'none',
-                    backgroundColor: willBeFullSettle ? '#10b981' : '#f59e0b',
-                    color: '#ffffff',
-                    fontWeight: 900,
-                    fontSize: '12px',
+                    padding: '10px 12px',
+                    borderRadius: '8px',
+                    border: hasPrintAction ? '1px solid var(--bg-border)' : 'none',
+                    backgroundColor: hasPrintAction ? 'var(--bg-base)' : '#1d4ed8',
+                    color: hasPrintAction ? 'var(--text-primary)' : '#ffffff',
+                    fontWeight: 600,
+                    fontSize: '13px',
                     cursor: (submittingSettle || !isValidPay) ? 'not-allowed' : 'pointer',
-                    opacity: (submittingSettle || !isValidPay) ? 0.5 : 1,
-                    textTransform: 'uppercase'
+                    opacity: (submittingSettle || !isValidPay) ? 0.5 : 1
                   }}
                 >
                   {submittingSettle ? 'Saving...' : 'Settle & No Print'}
                 </button>
-                {settleTarget.type === 'transaction' && settleTarget.billId && (
+                {hasPrintAction && (
                   <button
                     type="button"
                     onClick={() => handleExecuteSettlement(true)}
                     disabled={submittingSettle || !isValidPay}
                     style={{
                       flex: 1,
-                      padding: '13px',
-                      borderRadius: '12px',
+                      padding: '10px 12px',
+                      borderRadius: '8px',
                       border: 'none',
-                      backgroundColor: '#0284c7',
+                      backgroundColor: '#1d4ed8',
                       color: '#ffffff',
-                      fontWeight: 900,
-                      fontSize: '12px',
+                      fontWeight: 600,
+                      fontSize: '13px',
                       cursor: (submittingSettle || !isValidPay) ? 'not-allowed' : 'pointer',
-                      opacity: (submittingSettle || !isValidPay) ? 0.5 : 1,
-                      textTransform: 'uppercase'
+                      opacity: (submittingSettle || !isValidPay) ? 0.5 : 1
                     }}
                   >
                     {submittingSettle ? 'Saving...' : 'Settle & Print'}
@@ -1239,7 +1264,7 @@ const CreditManagement = () => {
               <button
                 type="button"
                 onClick={() => setShowSettleModal(false)}
-                style={{ width: '100%', padding: '10px', borderRadius: '10px', border: '1px solid var(--bg-border)', backgroundColor: 'var(--bg-base)', color: 'var(--text-secondary)', fontWeight: 800, fontSize: '12px', cursor: 'pointer' }}
+                style={{ width: '100%', padding: '6px', borderRadius: '6px', border: 'none', backgroundColor: 'transparent', color: 'var(--text-muted)', fontWeight: 600, fontSize: '12px', cursor: 'pointer' }}
               >
                 Cancel
               </button>

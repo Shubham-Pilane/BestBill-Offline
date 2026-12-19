@@ -9,6 +9,7 @@ import { useAuth } from '../context/AuthContext';
 import { useLanguage } from '../context/LanguageContext';
 import { getMenuLanguage, getLocalizedItemName } from '../utils/languageHelpers';
 import SwapModal from '../components/SwapModal';
+import { formatDateTimeDDMMYYYY } from '../utils/dateFormat';
 // import { onUpdate } from '../services/socketService'; // Removed for PWA
 
 const MobileOrderModal = ({ table, onClose, initialMenu, allTables: passedTables }) => {
@@ -2019,7 +2020,7 @@ const MobileOrderModal = ({ table, onClose, initialMenu, allTables: passedTables
                       <span>TABLE NO: {table.table_numberByFloor || table.table_number}</span>
                       <span>BILL NO: #{billData.bill_number || billData.id}</span>
                    </div>
-                   <div style={{ fontSize: '12px', color: billData.is_paid ? 'rgba(255,255,255,0.5)' : 'var(--text-muted)' }}>DATE: {new Date().toLocaleDateString()} {new Date().toLocaleTimeString()}</div>
+                   <div style={{ fontSize: '12px', color: billData.is_paid ? 'rgba(255,255,255,0.5)' : 'var(--text-muted)' }}>DATE: {formatDateTimeDDMMYYYY(new Date(), { includeSeconds: true, includeComma: false })}</div>
                 </div>
  
                 <div style={{ marginBottom: '20px' }}>

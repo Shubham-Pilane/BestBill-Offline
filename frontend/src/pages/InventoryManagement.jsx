@@ -2,6 +2,7 @@ import React, { useState, useEffect, useMemo } from 'react';
 import { useAuth } from '../context/AuthContext';
 import api from '../services/api';
 import { toast } from 'react-hot-toast';
+import { formatDateDDMMYYYY, formatDateTimeDDMMYYYY } from '../utils/dateFormat';
 import { 
   Boxes, 
   Package, 
@@ -171,15 +172,15 @@ const InventoryManagement = () => {
         const { start, end } = getDateRange(txDateFilter, txCustomStart, txCustomEnd);
         let datePeriodText = '';
         if (txDateFilter === 'Today') {
-            datePeriodText = `Date: ${new Date(start).toLocaleDateString()}`;
+            datePeriodText = `Date: ${formatDateDDMMYYYY(start)}`;
         } else if (txDateFilter === 'CurrentMonth') {
-            datePeriodText = `Period: Current Month (${new Date(start).toLocaleDateString()} to ${new Date(end).toLocaleDateString()})`;
+            datePeriodText = `Period: Current Month (${formatDateDDMMYYYY(start)} to ${formatDateDDMMYYYY(end)})`;
         } else if (txDateFilter === 'LastMonth') {
-            datePeriodText = `Period: Last Month (${new Date(start).toLocaleDateString()} to ${new Date(end).toLocaleDateString()})`;
+            datePeriodText = `Period: Last Month (${formatDateDDMMYYYY(start)} to ${formatDateDDMMYYYY(end)})`;
         } else if (txDateFilter === 'ThisYear') {
             datePeriodText = `Period: Year ${new Date(start).getFullYear()}`;
         } else {
-            datePeriodText = `Period: ${new Date(start).toLocaleDateString()} to ${new Date(end).toLocaleDateString()}`;
+            datePeriodText = `Period: ${formatDateDDMMYYYY(start)} to ${formatDateDDMMYYYY(end)}`;
         }
 
         const tableBody = [
@@ -193,7 +194,7 @@ const InventoryManagement = () => {
         ];
 
         transactions.forEach(tx => {
-            const formattedDate = new Date(tx.date).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
+            const formattedDate = formatDateTimeDDMMYYYY(tx.date);
             const prefix = tx.quantity > 0 ? '+' : '';
             const qtyText = `${prefix}${tx.quantity} ${tx.unit}`;
             
@@ -1037,7 +1038,7 @@ const InventoryManagement = () => {
                                             return (
                                                 <tr key={tx.id} style={{ borderBottom: '1px solid var(--border-rgba-05)', transition: 'background-color 0.2s' }} onMouseOver={e => e.currentTarget.style.backgroundColor = 'var(--bg-base)'} onMouseOut={e => e.currentTarget.style.backgroundColor = 'transparent'}>
                                                     <td style={{ padding: '16px', color: 'var(--text-secondary)', fontWeight: 600 }}>
-                                                        {new Date(tx.date).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}
+                                                        {formatDateTimeDDMMYYYY(tx.date)}
                                                     </td>
                                                     <td style={{ padding: '16px', fontWeight: 700 }}>{tx.item_name}</td>
                                                     <td style={{ padding: '16px' }}>

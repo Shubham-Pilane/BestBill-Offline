@@ -6,6 +6,7 @@ import { QRCodeCanvas } from 'qrcode.react';
 import { useAuth } from '../context/AuthContext';
 import { useLanguage } from '../context/LanguageContext';
 import { getMenuLanguage, getLocalizedItemName } from '../utils/languageHelpers';
+import { formatDateDDMMYYYY } from '../utils/dateFormat';
 const RoomOrderModal = ({ room, onClose, onRefresh, initialMenu }) => {
   const { user } = useAuth();
   const { menuLanguage } = useLanguage();
@@ -903,8 +904,8 @@ const RoomOrderModal = ({ room, onClose, onRefresh, initialMenu }) => {
                     </div>
                     <div style={{ fontSize: '13px', color: 'rgba(255,255,255,0.5)', fontWeight: 800 }}>GUEST: {room?.guest_name?.toUpperCase()}</div>
                     <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '12px', color: 'rgba(255,255,255,0.6)', fontWeight: 800, marginTop: '4px' }}>
-                       <span>CHECK-IN: {room?.check_in_date ? new Date(room.check_in_date).toLocaleDateString() : ''}</span>
-                       <span>CHECK-OUT: {room?.check_in_date ? new Date(new Date(room.check_in_date).getTime() + (room.booking_days || 1) * 86400000).toLocaleDateString() : ''}</span>
+                       <span>CHECK-IN: {room?.check_in_date ? formatDateDDMMYYYY(room.check_in_date, '') : ''}</span>
+                       <span>CHECK-OUT: {room?.check_in_date ? formatDateDDMMYYYY(new Date(new Date(room.check_in_date).getTime() + (room.booking_days || 1) * 86400000), '') : ''}</span>
                     </div>
                  </div>
 

@@ -5,6 +5,7 @@ import { toast } from 'react-hot-toast';
 import { PlusCircle, Bed, LayoutGrid, Search, X, Hash, Trash2, Hotel } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import RoomOrderModal from '../components/RoomOrderModal';
+import { formatDateDDMMYYYY, formatWeekdayDateDDMMYYYY } from '../utils/dateFormat';
 import { QRCodeCanvas } from 'qrcode.react';
 import { QrCode, Download } from 'lucide-react';
 
@@ -202,7 +203,7 @@ const Lodging = () => {
           <div style={{ display: 'flex', flexDirection: 'column', gap: '4px', alignItems: 'flex-end' }}>
             <span style={{ fontSize: '10px', fontWeight: 900, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.1em' }}>Current Date</span>
             <span style={{fontSize: '16px', fontWeight: 800, color: 'var(--text-primary)' }}>
-              {new Date().toLocaleDateString('en-US', { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' })}
+              {formatWeekdayDateDDMMYYYY(new Date())}
             </span>
           </div>
         </div>
@@ -456,7 +457,7 @@ const RoomCard = React.memo(({ room, onOpen, onEdit, onDelete, searchQuery }) =>
       {isOccupied && (
         <div style={{ marginTop: 'auto', paddingTop: '12px', borderTop: '1px solid var(--border-rgba-05)' }}>
           <span style={{ fontSize: '12px', color: 'var(--text-secondary)', display: 'block' }}>{room.guest_name}</span>
-          <span style={{ fontSize: '11px', color: 'var(--text-muted)' }}>Check-in: {new Date(room.check_in_date).toLocaleDateString()}</span>
+          <span style={{ fontSize: '11px', color: 'var(--text-muted)' }}>Check-in: {formatDateDDMMYYYY(room.check_in_date)}</span>
         </div>
       )}
     </div>

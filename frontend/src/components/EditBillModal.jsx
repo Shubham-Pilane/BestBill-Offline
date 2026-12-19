@@ -5,6 +5,7 @@ import { X, Plus, Minus, Trash2, Printer, Save, Search, Receipt, Edit2, PlusCirc
 import { useAuth } from '../context/AuthContext';
 import { useLanguage } from '../context/LanguageContext';
 import { getMenuLanguage } from '../utils/languageHelpers';
+import { formatDateTimeDDMMYYYY } from '../utils/dateFormat';
 
 const EditBillModal = ({ bill, onClose, onBillUpdated }) => {
   const { user } = useAuth();
@@ -520,7 +521,7 @@ const EditBillModal = ({ bill, onClose, onBillUpdated }) => {
                   textOverflow: 'ellipsis'
                 }}
               >
-                {bill.table_number} • {new Date(bill.created_at).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}
+                {bill.table_number} • {formatDateTimeDDMMYYYY(bill.created_at)}
               </div>
             </div>
           </div>

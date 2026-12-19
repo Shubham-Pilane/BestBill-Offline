@@ -1,4 +1,5 @@
 const { containsDevanagari, renderItemRowToRaster, renderKOTItemRowToRaster, renderTextLineToRaster, renderTableHeaderToRaster } = require('./devanagariNodeRenderer');
+const { formatDateDDMMYYYY, formatDateTimeDDMMYYYY } = require('../utils/dateFormat');
 
 /**
  * Raw ESC/POS Command Constants
@@ -107,7 +108,7 @@ function formatKOT(data) {
   const paperOpt = { paperSize: is58mm ? '58mm' : '80mm' };
 
   const builder = new EscposBuilder(is58mm);
-  const dateStr = new Date().toLocaleString();
+  const dateStr = formatDateTimeDDMMYYYY(new Date(), { includeSeconds: true, includeComma: false });
 
   let tStr = String(data.table);
   if (!tStr.toLowerCase().includes('room') && !tStr.toLowerCase().includes('parcel') && !tStr.includes('टेबल')) {
@@ -685,8 +686,7 @@ function formatBill(data) {
   }
 
   const d = new Date();
-  const dateStr = d.toLocaleDateString('en-GB', { day: '2-digit', month: '2-digit', year: 'numeric' }) + ' ' +
-    d.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', hour12: true });
+  const dateStr = formatDateTimeDDMMYYYY(d, { includeComma: false });
 
   if (isMarathi) {
     const dateBuf = renderTextLineToRaster(`दिनांक: ${dateStr}`, { ...paperOpt, align: 'left' });
@@ -706,8 +706,8 @@ function formatBill(data) {
   if (data.checkInDate) {
     const checkInDateObj = new Date(data.checkInDate);
     const checkOutDateObj = new Date(checkInDateObj.getTime() + (data.booking_days || 1) * 86400000);
-    const checkInStr = checkInDateObj.toLocaleDateString('en-GB', { day: '2-digit', month: '2-digit', year: 'numeric' });
-    const checkOutStr = checkOutDateObj.toLocaleDateString('en-GB', { day: '2-digit', month: '2-digit', year: 'numeric' });
+    const checkInStr = formatDateDDMMYYYY(checkInDateObj);
+    const checkOutStr = formatDateDDMMYYYY(checkOutDateObj);
 
     builder.text(mg + padText(`Check-In: ${checkInStr}`, LINE_WIDTH));
     builder.text(mg + padText(`Check-Out: ${checkOutStr}`, LINE_WIDTH));
@@ -959,7 +959,7 @@ function formatCancelOrder(data) {
   builder.alignLeft().bold(true).text(mg + padText(`TABLE NO: ${data.table || 'N/A'}`, LINE_WIDTH - 15) + padText(`ORD NO: #${orderNumStr}`, 15, 'right')).bold(false);
 
   const cDate = data.cancelDate ? new Date(data.cancelDate) : new Date();
-  builder.text(mg + `DATE: ${cDate.toLocaleDateString()} ${cDate.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`);
+  builder.text(mg + `DATE: ${formatDateTimeDDMMYYYY(cDate, { includeComma: false })}`);
   builder.text(mg + `By: ${data.cancelledBy || 'Staff'}`);
   if (data.cancellationReason) {
     builder.text(mg + `Reason: ${data.cancellationReason}`);

@@ -1,4 +1,5 @@
 import { toast } from 'react-hot-toast';
+import { formatDateTimeDDMMYYYY } from '../utils/dateFormat';
 
 const formatAmount = (val) => {
   const num = Number(val) || 0;
@@ -244,7 +245,7 @@ export async function formatKOT(data, printerSize = '58mm') {
   const is58mm = printerSize === '58mm';
   const LINE_WIDTH = is58mm ? 32 : 48;
   const builder = new EscposBuilder(is58mm);
-  const dateStr = new Date().toLocaleString();
+  const dateStr = formatDateTimeDDMMYYYY(new Date(), { includeSeconds: true, includeComma: false });
 
   let tStr = String(data.table || '');
   if (!tStr.toLowerCase().includes('room') && !tStr.toLowerCase().includes('parcel') && !tStr.toLowerCase().includes('table')) {
@@ -435,7 +436,7 @@ export async function formatBill(data, printerSize = '58mm') {
   const is58mm = printerSize === '58mm';
   const LINE_WIDTH = is58mm ? 32 : 48;
   const builder = new EscposBuilder(is58mm);
-  const dateStr = new Date().toLocaleString();
+  const dateStr = formatDateTimeDDMMYYYY(new Date(), { includeSeconds: true, includeComma: false });
 
   builder.alignCenter();
 

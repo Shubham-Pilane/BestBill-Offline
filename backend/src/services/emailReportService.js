@@ -4,6 +4,7 @@ const fs = require('fs');
 const path = require('path');
 const db = require('../db/db');
 const configManager = require('../config/configManager');
+const { formatDateDDMMYYYY } = require('../utils/dateFormat');
 
 // Helper to format Date into local YYYY-MM-DD
 function getLocalDateString(date) {
@@ -137,8 +138,8 @@ function generatePdfReport(data, filePath) {
       doc.fillColor('#ffffff').fontSize(22).font('Helvetica-Bold').text(data.hotel.name, 40, 25);
       
       let dateText = data.startDate === data.endDate 
-        ? `Date: ${data.startDate}`
-        : `Period: ${data.startDate} to ${data.endDate}`;
+        ? `Date: ${formatDateDDMMYYYY(data.startDate)}`
+        : `Period: ${formatDateDDMMYYYY(data.startDate)} to ${formatDateDDMMYYYY(data.endDate)}`;
       
       doc.fillColor(secondaryColor).fontSize(12).text(dateText, 40, 52);
       doc.fillColor('#94a3b8').fontSize(9).font('Helvetica').text(`Phone: ${data.hotel.phone || 'N/A'} | Location: ${data.hotel.location || 'N/A'}`, 40, 68);
@@ -314,8 +315,8 @@ async function generateAndSendReportForDate(targetDate, frequency) {
 
     const freqLabel = String(frequency).toUpperCase();
     const periodText = range.startDate === range.endDate 
-      ? `for Date: ${range.startDate}`
-      : `for Period: ${range.startDate} to ${range.endDate}`;
+      ? `for Date: ${formatDateDDMMYYYY(range.startDate)}`
+      : `for Period: ${formatDateDDMMYYYY(range.startDate)} to ${formatDateDDMMYYYY(range.endDate)}`;
 
     const mailOptions = {
       from: `"BestBill POS Reports" <${config.emailReportSender}>`,

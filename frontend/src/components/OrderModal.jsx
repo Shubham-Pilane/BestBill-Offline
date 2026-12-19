@@ -7,6 +7,7 @@ import { useAuth } from '../context/AuthContext';
 import { useLanguage } from '../context/LanguageContext';
 import { getMenuLanguage, getLocalizedItemName } from '../utils/languageHelpers';
 import SwapModal from './SwapModal';
+import { formatDateTimeDDMMYYYY } from '../utils/dateFormat';
 
 const categoryMarathiMap = {
   "SIDE BY SIDE": "साइड बाय साइड",
@@ -849,7 +850,7 @@ const OrderModal = ({ table, onClose, initialMenu, allTables: passedTables, floo
     msg += `\n`;
     msg += `Table No: ${table.table_numberByFloor || table.table_number}\n`;
     msg += `Bill No: #${billData.bill_number || billData.id}\n`;
-    msg += `Date: ${new Date().toLocaleDateString()} ${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}\n`;
+    msg += `Date: ${formatDateTimeDDMMYYYY(new Date(), { includeComma: false })}\n`;
     msg += `\n*Items:*\n`;
     (billData.items || []).filter(i => Number(i.quantity !== undefined ? i.quantity : (i.qty !== undefined ? i.qty : 0)) > 0).forEach(i => msg += `• ${i.name} x ${i.quantity || i.qty} = ₹${(i.price * (i.quantity || i.qty)).toFixed(2)}\n`);
     msg += `\n*------------------------*\n`;
@@ -1625,7 +1626,7 @@ const OrderModal = ({ table, onClose, initialMenu, allTables: passedTables, floo
                       <span>TABLE NO: {table.table_numberByFloor || table.table_number}</span>
                       <span>BILL NO: #{billData.bill_number || billData.id}</span>
                    </div>
-                   <div style={{ fontSize: '13px', color: 'rgba(255,255,255,0.5)' }}>DATE: {new Date().toLocaleDateString()} {new Date().toLocaleTimeString()}</div>
+                   <div style={{ fontSize: '13px', color: 'rgba(255,255,255,0.5)' }}>DATE: {formatDateTimeDDMMYYYY(new Date(), { includeSeconds: true, includeComma: false })}</div>
                 </div>
 
                 <div style={{ marginBottom: '24px' }}>

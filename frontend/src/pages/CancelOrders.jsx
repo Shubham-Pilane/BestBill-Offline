@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react';
 import api from '../services/api';
 import { toast } from 'react-hot-toast';
+import { formatDateDDMMYYYY, formatTime12Hr, formatDateTimeDDMMYYYY } from '../utils/dateFormat';
 import { 
     Ban, 
     Printer, 
@@ -153,9 +154,9 @@ const CancelOrders = () => {
                                             {order.table_number} <span style={{ fontSize: '12px', color: 'var(--text-muted)', fontWeight: 600 }}>({order.floor || 'Floor 1'})</span>
                                         </td>
                                         <td style={tdStyle}>
-                                            {new Date(order.cancel_date).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })}{' '}
+                                            {formatDateDDMMYYYY(order.cancel_date)}{' '}
                                             <span style={{ color: 'var(--text-muted)', fontSize: '12px' }}>
-                                                {new Date(order.cancel_date).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}
+                                                {formatTime12Hr(order.cancel_date, { includeSeconds: true })}
                                             </span>
                                         </td>
                                         <td style={{ ...tdStyle, fontWeight: 900, color: 'var(--text-primary)' }}>
@@ -334,7 +335,7 @@ const CancelOrders = () => {
                                 <div>
                                     <span style={{ fontSize: '11px', color: 'var(--text-muted)', fontWeight: 800, textTransform: 'uppercase' }}>Cancel Time</span>
                                     <div style={{ fontSize: '13px', fontWeight: 700, color: 'var(--text-muted)', marginTop: '2px' }}>
-                                        {new Date(selectedOrder.cancel_date).toLocaleString()}
+                                        {formatDateTimeDDMMYYYY(selectedOrder.cancel_date, { includeSeconds: true })}
                                     </div>
                                 </div>
                             </div>
