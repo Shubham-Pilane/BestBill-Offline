@@ -179,6 +179,7 @@ router.get('/', auth, async (req, res) => {
                   999999
                 ) as section_order,
                 o.id as active_order_id,
+                o.created_at as order_created_at,
                 CASE WHEN EXISTS (
                   SELECT 1 FROM bills b
                   WHERE b.order_id = o.id
@@ -202,6 +203,7 @@ router.get('/', auth, async (req, res) => {
                   999999
                 ) as section_order,
                 o.id as active_order_id,
+                o.created_at as order_created_at,
                 CASE WHEN EXISTS (
                   SELECT 1 FROM bills b
                   WHERE b.order_id = o.id
@@ -566,7 +568,7 @@ router.post('/:tableId/order', auth, async (req, res) => {
     
     if (orderRes.rows.length === 0) {
       const insertOrder = await db.query(
-        `INSERT INTO orders (table_id, status, source) VALUES ($1, 'active', 'admin') RETURNING id`,
+        `INSERT INTO orders (table_id, status, source, created_at) VALUES ($1, 'active', 'admin', CURRENT_TIMESTAMP) RETURNING id`,
         [tableId]
       );
       orderId = insertOrder.rows[0].id;
@@ -580,12 +582,17 @@ router.post('/:tableId/order', auth, async (req, res) => {
     );
 
     if (existingItem.rows.length > 0) {
-      const newQty = existingItem.rows[0].quantity + quantity;
+      const prevQty = existingItem.rows[0].quantity || 0;
+      const newQty = prevQty + quantity;
       const currentMax = existingItem.rows[0].max_quantity || 0;
       const newMax = Math.max(currentMax, newQty);
       await db.query(
-        `UPDATE order_items SET quantity = $1, max_quantity = $2 WHERE id = $3`,
-        [newQty, newMax, existingItem.rows[0].id]
+        `UPDATE order_items
+         SET quantity = $1,
+             max_quantity = $2,
+             custom_price = CASE WHEN $3 <= 0 THEN NULL ELSE custom_price END
+         WHERE id = $4`,
+        [newQty, newMax, prevQty, existingItem.rows[0].id]
       );
     } else {
       const seqRes = await db.query('SELECT COALESCE(MAX(sequence), 0) as max_seq FROM order_items WHERE order_id = $1', [orderId]);
@@ -622,7 +629,7 @@ router.post('/:tableId/order/manual-item', auth, async (req, res) => {
     let orderId;
     if (orderRes.rows.length === 0) {
       const insertOrder = await db.query(
-        `INSERT INTO orders (table_id, status, source) VALUES ($1, 'active', 'admin') RETURNING id`,
+        `INSERT INTO orders (table_id, status, source, created_at) VALUES ($1, 'active', 'admin', CURRENT_TIMESTAMP) RETURNING id`,
         [tableId]
       );
       orderId = insertOrder.rows[0].id;
@@ -655,13 +662,20 @@ router.post('/:tableId/order/manual-item', auth, async (req, res) => {
   }
 });
 
-// Update custom manual item (name and/or price)
+// Update item custom name and/or table-specific temporary price (never alters master menu_items.price)
 router.put('/:tableId/order/items/:itemId/custom', auth, async (req, res) => {
   const { name, price } = req.body;
   const { itemId, tableId } = req.params;
   try {
-    const itemQuery = await db.query(`SELECT order_id FROM order_items WHERE id = $1`, [itemId]);
-    if (itemQuery.rows.length === 0) return res.status(404).json({ message: 'Item not found' });
+    const itemQuery = await db.query(
+      `SELECT oi.id, oi.order_id
+       FROM order_items oi
+       JOIN orders o ON oi.order_id = o.id
+       JOIN tables t ON o.table_id = t.id
+       WHERE oi.id = $1 AND o.table_id = $2 AND t.hotel_id = $3 AND o.status = 'active'`,
+      [itemId, tableId, req.user.hotel_id]
+    );
+    if (itemQuery.rows.length === 0) return res.status(404).json({ message: 'Active order item not found' });
     const orderId = itemQuery.rows[0].order_id;
 
     const updates = [];
@@ -672,8 +686,16 @@ router.put('/:tableId/order/items/:itemId/custom', auth, async (req, res) => {
       params.push((name || 'OTHER').trim().toUpperCase());
     }
     if (price !== undefined) {
-      updates.push(`custom_price = $${idx++}`);
-      params.push(parseFloat(price) || 0);
+      if (price === null || String(price).trim() === '') {
+        updates.push(`custom_price = NULL`);
+      } else {
+        const parsedPrice = parseFloat(price);
+        if (isNaN(parsedPrice) || parsedPrice < 0) {
+          return res.status(400).json({ message: 'Price must be a valid non-negative number' });
+        }
+        updates.push(`custom_price = $${idx++}`);
+        params.push(Number(parsedPrice.toFixed(2)));
+      }
     }
     if (updates.length > 0) {
       params.push(itemId);
@@ -683,7 +705,7 @@ router.put('/:tableId/order/items/:itemId/custom', auth, async (req, res) => {
 
     const query2 = `
       SELECT oi.id, oi.order_id, oi.menu_item_id, oi.quantity, oi.printed_quantity, oi.max_quantity, oi.is_manual, oi.custom_name, oi.custom_price, oi.notes, oi.sequence,
-             COALESCE(oi.custom_name, mi.name, 'Other') as name, COALESCE(oi.custom_price, mi.price, 0) as price, mi.item_number
+             COALESCE(oi.custom_name, mi.name, 'Other') as name, mi.marathi_name, COALESCE(oi.custom_price, mi.price, 0) as price, mi.item_number
       FROM order_items oi 
       LEFT JOIN menu_items mi ON oi.menu_item_id = mi.id 
       WHERE oi.order_id = $1 AND oi.quantity > 0
@@ -927,7 +949,14 @@ router.put('/:tableId/order/items/:itemId', auth, async (req, res) => {
     const currentMax = itemRow.max_quantity || 0;
     const newMax = Math.max(currentMax, newQty);
 
-    await db.query(`UPDATE order_items SET quantity = $1, max_quantity = $2 WHERE id = $3`, [newQty, newMax, itemId]);
+    await db.query(
+      `UPDATE order_items
+       SET quantity = $1,
+           max_quantity = $2,
+           custom_price = CASE WHEN $1 = 0 THEN NULL ELSE custom_price END
+       WHERE id = $3`,
+      [newQty, newMax, itemId]
+    );
 
     if (newQty < oldQty) {
       const removedQty = oldQty - newQty;
@@ -1086,7 +1115,7 @@ router.delete('/:tableId/order/items/:itemId', auth, async (req, res) => {
     const orderId = itemRow.order_id;
     const removedQty = parseInt(itemRow.quantity || 0, 10);
 
-    await db.query('UPDATE order_items SET quantity = 0 WHERE id = $1', [itemId]);
+    await db.query('UPDATE order_items SET quantity = 0, custom_price = NULL WHERE id = $1', [itemId]);
 
     if (removedQty > 0) {
       await Promise.all([

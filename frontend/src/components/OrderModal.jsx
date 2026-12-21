@@ -588,6 +588,12 @@ const OrderModal = ({ table, onClose, initialMenu, allTables: passedTables, floo
       return;
     }
 
+    if (!orderItemId) {
+      toast.error('Please wait for item to finish syncing');
+      setEditingPriceId(null);
+      return;
+    }
+
     const currentOrderItem = orderItems.find(i => i.id === orderItemId);
     if (currentOrderItem && Math.abs(Number(currentOrderItem.price) - parsedPrice) < 0.0001) {
       setEditingPriceId(null);
@@ -596,41 +602,18 @@ const OrderModal = ({ table, onClose, initialMenu, allTables: passedTables, floo
 
     savingPriceRef.current = true;
     try {
-      const originalItem =
-        allItems.find(i => Number(i.id) === Number(menuItemId)) ||
-        items.find(i => Number(i.id) === Number(menuItemId));
-
-      if (originalItem && menuItemId) {
-        await api.put(`/menu/items/${menuItemId}`, {
-          ...originalItem,
-          price: parsedPrice
-        });
-
-        if (currentOrderItem?.custom_price !== null && currentOrderItem?.custom_price !== undefined && orderItemId) {
-          await api.put(`/tables/${table.id}/order/items/${orderItemId}/custom`, {
-            price: parsedPrice
-          });
-        }
-
-        setAllItems(prev => prev.map(i => Number(i.id) === Number(menuItemId) ? { ...i, price: parsedPrice } : i));
-        setItems(prev => prev.map(i => Number(i.id) === Number(menuItemId) ? { ...i, price: parsedPrice } : i));
+      const normalizedPrice = Number(parsedPrice.toFixed(2));
+      const res = await api.put(`/tables/${table.id}/order/items/${orderItemId}/custom`, {
+        price: normalizedPrice
+      });
+      if (res.data?.items) {
+        setOrderItems(res.data.items);
+      } else {
         setOrderItems(prev => prev.map(i =>
-          (i.id === orderItemId || Number(i.menu_item_id) === Number(menuItemId))
-            ? { ...i, price: parsedPrice, ...(i.custom_price != null ? { custom_price: parsedPrice } : {}) }
-            : i
+          i.id === orderItemId ? { ...i, price: normalizedPrice, custom_price: normalizedPrice } : i
         ));
-        toast.success('Price updated in master menu');
-      } else if (orderItemId) {
-        const res = await api.put(`/tables/${table.id}/order/items/${orderItemId}/custom`, {
-          price: parsedPrice
-        });
-        if (res.data?.items) {
-          setOrderItems(res.data.items);
-        } else {
-          setOrderItems(prev => prev.map(i => i.id === orderItemId ? { ...i, price: parsedPrice, custom_price: parsedPrice } : i));
-        }
-        toast.success('Item price updated');
       }
+      toast.success('Item price updated for this table');
       setEditingPriceId(null);
     } catch (err) {
       toast.error(err.response?.data?.message || 'Failed to update price');
@@ -1635,7 +1618,7 @@ const OrderModal = ({ table, onClose, initialMenu, allTables: passedTables, floo
                                   setEditPriceValue(String(Number(item.price || 0)));
                                 }}
                                 style={{ color: '#10b981', fontSize: '12px', cursor: 'pointer', display: 'inline-block', borderBottom: '1px dashed rgba(16,185,129,0.4)', paddingBottom: '1px', marginTop: '2px' }}
-                                title="Edit Unit Price (Updates Master Menu)"
+                                title="Edit Unit Price (This Table Only)"
                               >
                                  ₹{Math.round(item.price * item.quantity)} {item.quantity > 1 && <span style={{ color: 'var(--text-muted)', fontSize: '10px', marginLeft: '4px' }}>(₹{Math.round(item.price)} each)</span>}
                               </div>

@@ -9,6 +9,7 @@ import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
 import SwapModal from '../components/SwapModal';
 import SectionReorderButtons, { swapSectionOrderInTables } from '../components/SectionReorderButtons';
+import OccupancyTimer from '../components/OccupancyTimer';
 import { syncTablesCancelAuth, clearTableCancelAuth } from '../utils/cancelAuthTracker';
 
 const Dashboard = () => {
@@ -1242,6 +1243,13 @@ const TableCard = React.memo(({ table, isOwner, isSmall, onOpen, onEdit, onDelet
         }}>
           {statusLabel}
         </span>
+        {isOccupied && table.order_created_at && (
+          <OccupancyTimer
+            startedAt={table.order_created_at}
+            isPendingPayment={isPendingPayment}
+            isSmall={isSmall}
+          />
+        )}
       </div>
 
       <div style={{ marginTop: isSmall ? '2px' : '4px', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>

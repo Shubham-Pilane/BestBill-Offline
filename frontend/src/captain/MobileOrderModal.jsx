@@ -566,42 +566,29 @@ const MobileOrderModal = ({ table, onClose, initialMenu, allTables: passedTables
     }
   };
 
-  const savePriceChange = async (orderItemId, menuItemId) => {
+  const savePriceChange = async (orderItemId) => {
     const rawVal = String(editPriceValue ?? '').trim();
     const parsedPrice = parseFloat(rawVal);
     if (rawVal === '' || isNaN(parsedPrice) || parsedPrice < 0) {
       setEditingPriceId(null);
       return;
     }
+    if (!orderItemId) {
+      toast.error('Please wait for item to finish syncing');
+      setEditingPriceId(null);
+      return;
+    }
     try {
-      // Find the full menu item across allItems or current page slice
-      const originalItem =
-        allItems.find(i => Number(i.id) === Number(menuItemId)) ||
-        items.find(i => Number(i.id) === Number(menuItemId));
-      if (originalItem && menuItemId) {
-        await api.put(`/menu/items/${menuItemId}`, {
-           ...originalItem,
-           price: parsedPrice
-        });
-        setAllItems(prev => prev.map(i => Number(i.id) === Number(menuItemId) ? { ...i, price: parsedPrice } : i));
-        setItems(prev => prev.map(i => Number(i.id) === Number(menuItemId) ? { ...i, price: parsedPrice } : i));
-        setOrderItems(prev => prev.map(i =>
-          (i.id === orderItemId || Number(i.menu_item_id) === Number(menuItemId))
-            ? { ...i, price: parsedPrice }
-            : i
-        ));
-        toast.success('Price updated in master menu');
-      } else if (orderItemId) {
-        const res = await api.put(`/tables/${table.id}/order/items/${orderItemId}/custom`, {
-          price: parsedPrice
-        });
-        if (res.data?.items) {
-          setOrderItems(res.data.items);
-        } else {
-          setOrderItems(prev => prev.map(i => i.id === orderItemId ? { ...i, price: parsedPrice, custom_price: parsedPrice } : i));
-        }
-        toast.success('Item price updated');
+      const normalizedPrice = Number(parsedPrice.toFixed(2));
+      const res = await api.put(`/tables/${table.id}/order/items/${orderItemId}/custom`, {
+        price: normalizedPrice
+      });
+      if (res.data?.items) {
+        setOrderItems(res.data.items);
+      } else {
+        setOrderItems(prev => prev.map(i => i.id === orderItemId ? { ...i, price: normalizedPrice, custom_price: normalizedPrice } : i));
       }
+      toast.success('Item price updated for this table');
       setEditingPriceId(null);
     } catch (err) {
       toast.error(err.response?.data?.message || 'Failed to update price');
