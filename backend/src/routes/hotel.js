@@ -178,9 +178,12 @@ const { exec } = require('child_process');
 router.get('/printers-config', auth, (req, res) => {
   try {
     const config = configManager.getConfig();
+    const rawFontSize = String(config.printerFontSize || 'small').toLowerCase();
+    const printerFontSize = ['small', 'medium', 'large'].includes(rawFontSize) ? rawFontSize : 'small';
     res.json({
       printers: config.printers,
-      guestIp: config.guestIp || ''
+      guestIp: config.guestIp || '',
+      printerFontSize
     });
   } catch (err) {
     res.status(500).json({ message: 'Error retrieving configurations' });
@@ -191,19 +194,24 @@ router.get('/printers-config', auth, (req, res) => {
 router.post('/printers-config', auth, (req, res) => {
   if (req.user.role !== 'owner') return res.status(403).json({ message: 'Unauthorized' });
   try {
-    const { billing, kitchen, guestIp } = req.body;
+    const { billing, kitchen, guestIp, printerFontSize } = req.body;
     const config = configManager.getConfig();
     
     if (billing) config.printers.billing = billing;
     if (kitchen) config.printers.kitchen = kitchen;
     if (guestIp !== undefined) config.guestIp = guestIp;
+    if (printerFontSize !== undefined) {
+      const normalized = String(printerFontSize || 'small').toLowerCase();
+      config.printerFontSize = ['small', 'medium', 'large'].includes(normalized) ? normalized : 'small';
+    }
 
     configManager.saveConfig(config);
     res.json({ 
       success: true, 
       message: 'Configuration saved successfully', 
       printers: config.printers,
-      guestIp: config.guestIp 
+      guestIp: config.guestIp,
+      printerFontSize: config.printerFontSize || 'small'
     });
   } catch (err) {
     res.status(500).json({ message: 'Error updating configurations' });
@@ -213,14 +221,18 @@ router.post('/printers-config', auth, (req, res) => {
 // Trigger a test print (Billing or Kitchen KOT)
 router.post('/test-print', auth, async (req, res) => {
   if (req.user.role !== 'owner') return res.status(403).json({ message: 'Unauthorized' });
-  const { type, printerConfig } = req.body;
+  const { type, printerConfig, printerFontSize } = req.body;
   const printService = require('../services/printService');
 
   try {
-    if (printerConfig) {
+    if (printerConfig || printerFontSize !== undefined) {
       const config = configManager.getConfig();
-      if (printerConfig.billing) config.printers.billing = printerConfig.billing;
-      if (printerConfig.kitchen) config.printers.kitchen = printerConfig.kitchen;
+      if (printerConfig?.billing) config.printers.billing = printerConfig.billing;
+      if (printerConfig?.kitchen) config.printers.kitchen = printerConfig.kitchen;
+      if (printerFontSize !== undefined) {
+        const normalized = String(printerFontSize || 'small').toLowerCase();
+        config.printerFontSize = ['small', 'medium', 'large'].includes(normalized) ? normalized : 'small';
+      }
       configManager.saveConfig(config);
     }
 

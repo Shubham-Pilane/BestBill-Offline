@@ -57,6 +57,11 @@ const Profile = () => {
         billing: { type: 'usb', printerName: 'billing-printer', ip: '', port: 9100, paperSize: '80mm', charLimit: 42 },
         kitchen: { type: 'usb', printerName: 'kitchen-printer', ip: '', port: 9100, paperSize: '80mm', charLimit: 42, sameAsBilling: false }
     });
+    const [printerFontSize, setPrinterFontSize] = useState(() => {
+        if (typeof window === 'undefined') return 'small';
+        const saved = String(localStorage.getItem('cfg_printer_font_size') || 'small').toLowerCase();
+        return ['small', 'medium', 'large'].includes(saved) ? saved : 'small';
+    });
     const [installedPrinters, setInstalledPrinters] = useState([]);
     const [bluetoothDevices, setBluetoothDevices] = useState([]);
     const [isScanning, setIsScanning] = useState(false);
@@ -808,6 +813,10 @@ const Profile = () => {
                     billing: { type: bType, printerName: 'billing-printer', ip: '', port: 9100, paperSize: '80mm', charLimit: 42, ...(res.data.printers?.billing || {}) },
                     kitchen: { type: kType, printerName: 'kitchen-printer', ip: '', port: 9100, paperSize: '80mm', charLimit: 42, sameAsBilling: kSameAsBilling, ...(res.data.printers?.kitchen || {}) }
                 });
+                const rawFontSize = String(res.data.printerFontSize || 'small').toLowerCase();
+                const resolvedFontSize = ['small', 'medium', 'large'].includes(rawFontSize) ? rawFontSize : 'small';
+                setPrinterFontSize(resolvedFontSize);
+                localStorage.setItem('cfg_printer_font_size', resolvedFontSize);
                 setSelectedGuestIp(res.data.guestIp || '');
             }
         } catch (err) {
@@ -955,7 +964,7 @@ const Profile = () => {
                     toast.success('Billing Bluetooth Test Print Successful!', { id: tId });
                 }
             } else {
-                const res = await api.post('/hotel/test-print', { type: 'billing', printerConfig });
+                const res = await api.post('/hotel/test-print', { type: 'billing', printerConfig, printerFontSize });
                 if (res.data.success) {
                     toast.success(res.data.message || 'Billing Test Print Sent!', { id: tId });
                 }
@@ -996,7 +1005,7 @@ const Profile = () => {
                     toast.success('Kitchen Bluetooth KOT Test Print Successful!', { id: tId });
                 }
             } else {
-                const res = await api.post('/hotel/test-print', { type: 'kitchen', printerConfig });
+                const res = await api.post('/hotel/test-print', { type: 'kitchen', printerConfig, printerFontSize });
                 if (res.data.success) {
                     toast.success(res.data.message || 'Kitchen KOT Test Print Sent!', { id: tId });
                 }
@@ -1022,11 +1031,13 @@ const Profile = () => {
                 localStorage.setItem('cfg_bluetooth_mac_kot', printerConfig.kitchen.printerName);
             }
             localStorage.setItem('cfg_printer_size_kot', printerConfig.kitchen.paperSize || '80mm');
+            localStorage.setItem('cfg_printer_font_size', printerFontSize || 'small');
 
             await api.post('/hotel/printers-config', {
                 billing: printerConfig.billing,
                 kitchen: printerConfig.kitchen,
-                guestIp: selectedGuestIp
+                guestIp: selectedGuestIp,
+                printerFontSize: printerFontSize || 'small'
             });
             toast.success('Printer configurations updated successfully!');
         } catch (err) {
@@ -1946,6 +1957,26 @@ const Profile = () => {
                                           </div>
                                         )}
                                     </div>
+                                </div>
+
+                                {/* Centralized Print Font Size Setting */}
+                                <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', padding: '16px', borderRadius: '12px', backgroundColor: 'var(--bg-base)', border: '1px solid var(--bg-border)' }}>
+                                    <label style={{ color: 'var(--text-muted)', fontSize: '11px', fontWeight: 700, letterSpacing: '0.04em' }}>FONT SIZE (ALL PRINTERS)</label>
+                                    <div style={{ position: 'relative', display: 'flex', alignItems: 'center', maxWidth: '360px' }}>
+                                        <select
+                                            value={printerFontSize}
+                                            onChange={e => setPrinterFontSize(e.target.value)}
+                                            style={{ width: '100%', padding: '10px 14px', paddingRight: '40px', borderRadius: '8px', backgroundColor: 'var(--bg-card)', border: '1px solid var(--bg-border)', color: 'var(--text-primary)', fontWeight: 600, appearance: 'none', outline: 'none' }}
+                                        >
+                                            <option value="small">Small (Default — Standard Size)</option>
+                                            <option value="medium">Medium (+15% Larger)</option>
+                                            <option value="large">Large (+30% Larger)</option>
+                                        </select>
+                                        <ChevronDown size={18} style={{ position: 'absolute', right: '14px', color: 'var(--text-muted)', pointerEvents: 'none' }} />
+                                    </div>
+                                    <span style={{ fontSize: '11px', color: 'var(--text-muted)', fontWeight: 500 }}>
+                                        Applies to KOT, Final Bill, Cancelled Orders, Cancel KOT, and all printed receipts without changing app UI fonts.
+                                    </span>
                                 </div>
 
                                 {/* Sample Test Print Buttons Header */}

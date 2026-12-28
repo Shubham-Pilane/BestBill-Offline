@@ -31,6 +31,7 @@ const defaultConfig = {
       paperSize: "80mm"
     }
   },
+  printerFontSize: "small",
   emailReportModuleEnabled: false,
   emailReportEnabled: false,
   emailReportProvider: "gmail",

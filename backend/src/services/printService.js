@@ -42,6 +42,22 @@ class PrintService {
   }
 
   /**
+   * Resolves centralized printer font size ('small' | 'medium' | 'large') from config.json.
+   */
+  _resolveFontSize(payload) {
+    if (payload?.printFontSize) {
+      const normalized = String(payload.printFontSize).toLowerCase();
+      if (['small', 'medium', 'large'].includes(normalized)) return normalized;
+    }
+    try {
+      const config = configManager.getConfig();
+      const raw = String(config.printerFontSize || 'small').toLowerCase();
+      if (['small', 'medium', 'large'].includes(raw)) return raw;
+    } catch (e) { /* fallback */ }
+    return 'small';
+  }
+
+  /**
    * Spools a print job to both the local physical printer queue and remote socket clients.
    * @param {number|string} hotelId 
    * @param {object} payload 
@@ -49,33 +65,35 @@ class PrintService {
    */
   emitPrintJob(hotelId, payload) {
     try {
+      const printFontSize = this._resolveFontSize(payload);
+
       // 1. Broadcast over WebSockets (for secondary agents or network dashboards)
       const io = getIO();
       if (io) {
         const roomName = `hotel-${hotelId}`;
         console.log(`[PRINT SERVICE] Broadcasting print-job (${payload.type}) to socket room: ${roomName}`);
-        io.to(roomName).emit('print-job', payload);
+        io.to(roomName).emit('print-job', { ...payload, printFontSize });
       }
 
       // 2. Direct Offline Physical Printing
       // Bypasses network delays and prints instantly to the local thermal printer connected to the host PC!
-      console.log(`[PRINT SERVICE] Spooling physical print job locally: [${payload.type}]`);
+      console.log(`[PRINT SERVICE] Spooling physical print job locally: [${payload.type}] (fontSize=${printFontSize})`);
       if (payload.type === 'KOT') {
         // Resolve per-printer paper size from config (kitchen printer)
         const paperSize = this._resolvePaperSize('kitchen', payload);
         const charLimit = this._resolveCharLimit('kitchen', payload, paperSize);
-        const binaryBuffer = printFormatter.formatKOT({ ...payload, printerSize: paperSize, charLimit });
+        const binaryBuffer = printFormatter.formatKOT({ ...payload, printerSize: paperSize, charLimit, printFontSize });
         printerManager.queueJob({ type: 'KOT', payload: binaryBuffer });
       } else if (payload.type === 'FINAL_BILL') {
         // Resolve per-printer paper size from config (billing printer)
         const paperSize = this._resolvePaperSize('billing', payload);
         const charLimit = this._resolveCharLimit('billing', payload, paperSize);
-        const binaryBuffer = printFormatter.formatBill({ ...payload, printerSize: paperSize, charLimit });
+        const binaryBuffer = printFormatter.formatBill({ ...payload, printerSize: paperSize, charLimit, printFontSize });
         printerManager.queueJob({ type: 'FINAL_BILL', payload: binaryBuffer });
       } else if (payload.type === 'CANCEL_ORDER') {
         const paperSize = this._resolvePaperSize('billing', payload);
         const charLimit = this._resolveCharLimit('billing', payload, paperSize);
-        const binaryBuffer = printFormatter.formatCancelOrder({ ...payload, printerSize: paperSize, charLimit });
+        const binaryBuffer = printFormatter.formatCancelOrder({ ...payload, printerSize: paperSize, charLimit, printFontSize });
         printerManager.queueJob({ type: 'CANCEL_ORDER', payload: binaryBuffer });
       }
 
@@ -89,7 +107,7 @@ class PrintService {
   /**
    * Generates and spools a KOT (Kitchen Order Ticket) payload.
    */
-  sendKOT({ hotelId, table, floor, waiter, items, notes, kotNumber, lang, isReprint }) {
+  sendKOT({ hotelId, table, floor, waiter, items, notes, kotNumber, lang, isReprint, isCancelledKot = false }) {
     const payload = {
       type: 'KOT',
       printer: 'kitchen',
@@ -100,6 +118,7 @@ class PrintService {
       kotNumber: kotNumber ? Number(kotNumber) : undefined,
       lang,
       isReprint: !!isReprint,
+      isCancelledKot: Boolean(isCancelledKot),
       items: items.map(item => ({
         name: item.name,
         qty: Number(item.quantity || item.qty || 1),

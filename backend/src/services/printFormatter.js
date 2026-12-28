@@ -1,4 +1,14 @@
-const { containsDevanagari, renderItemRowToRaster, renderKOTItemRowToRaster, renderTextLineToRaster, renderTableHeaderToRaster } = require('./devanagariNodeRenderer');
+const {
+  getFontScale,
+  scaledFontSize,
+  containsDevanagari,
+  renderItemRowToRaster,
+  renderKOTItemRowToRaster,
+  renderTextLineToRaster,
+  renderKeyValueLineToRaster,
+  renderRuleLineToRaster,
+  renderTableHeaderToRaster
+} = require('./devanagariNodeRenderer');
 const { formatDateDDMMYYYY, formatDateTimeDDMMYYYY } = require('../utils/dateFormat');
 
 /**
@@ -22,9 +32,16 @@ const CMD_BOLD_OFF = Buffer.from([ESC, 0x45, 0x30, ESC, 0x47, 0x30]);
 const CMD_CUT = Buffer.from([GS, 0x56, 0x41, 0x03]); // Full cut with feed
 
 class EscposBuilder {
-  constructor(is58mm = true) {
+  constructor(is58mm = true, printFontSize = 'small') {
     this.bufferList = [CMD_INIT];
     this.is58mm = is58mm;
+    const rawSize = String(printFontSize || 'small').toLowerCase();
+    this.printFontSize = ['small', 'medium', 'large'].includes(rawSize) ? rawSize : 'small';
+    this.scale = getFontScale(this.printFontSize);
+    this.isScaledRaster = this.scale > 1;
+    this.currentAlign = 'left';
+    this.currentBold = false;
+    this.currentFontStyle = 'normal';
     // Force Font A (standard 12x24 font) for both sizes to ensure consistent, readable text
     this.bufferList.push(Buffer.from([ESC, 0x4D, 0x00]));
     // Set custom compact line spacing: ESC 3 28 (28 dots)
@@ -33,49 +50,105 @@ class EscposBuilder {
     this.normalFont = CMD_TEXT_NORMAL;
   }
 
+  _paperOpt() {
+    return { paperSize: this.is58mm ? '58mm' : '80mm', printFontSize: this.printFontSize };
+  }
+
+  _scaledPx() {
+    if (this.currentFontStyle === 'double') return scaledFontSize(34, this.printFontSize);
+    if (this.currentFontStyle === 'large') return scaledFontSize(28, this.printFontSize);
+    return scaledFontSize(22, this.printFontSize);
+  }
+
   alignCenter() {
+    this.currentAlign = 'center';
     this.bufferList.push(CMD_ALIGN_CENTER);
     return this;
   }
 
   alignLeft() {
+    this.currentAlign = 'left';
     this.bufferList.push(CMD_ALIGN_LEFT);
     return this;
   }
 
   alignRight() {
+    this.currentAlign = 'right';
     this.bufferList.push(CMD_ALIGN_RIGHT);
     return this;
   }
 
   bold(on = true) {
+    this.currentBold = Boolean(on);
     this.bufferList.push(on ? CMD_BOLD_ON : CMD_BOLD_OFF);
     return this;
   }
 
   setFontNormal() {
+    this.currentFontStyle = 'normal';
     this.bufferList.push(this.normalFont);
     return this;
   }
 
   setFontDouble() {
-    this.bufferList.push(CMD_TEXT_DOUBLE);
+    this.currentFontStyle = 'double';
+    if (!this.isScaledRaster) {
+      this.bufferList.push(CMD_TEXT_DOUBLE);
+    }
     return this;
   }
 
   setFontLarge() {
-    this.bufferList.push(CMD_TEXT_LARGE);
+    this.currentFontStyle = 'large';
+    if (!this.isScaledRaster) {
+      this.bufferList.push(CMD_TEXT_LARGE);
+    }
     return this;
   }
 
   text(str = '') {
+    if (this.isScaledRaster) {
+      const buf = renderTextLineToRaster(str, {
+        ...this._paperOpt(),
+        align: this.currentAlign,
+        bold: this.currentBold,
+        fontSize: this._scaledPx(),
+        wrap: true
+      });
+      if (buf && buf.length > 0) {
+        this.bufferList.push(CMD_ALIGN_LEFT, buf, Buffer.from([0x0A]));
+        return this;
+      }
+    }
     this.bufferList.push(Buffer.from(str + '\n', 'utf8'));
     return this;
   }
 
   line(char = '-', length = 32) {
+    if (this.isScaledRaster) {
+      const buf = renderRuleLineToRaster(char, this._paperOpt());
+      if (buf && buf.length > 0) {
+        this.bufferList.push(CMD_ALIGN_LEFT, buf, Buffer.from([0x0A]));
+        return this;
+      }
+    }
     this.bufferList.push(Buffer.from(char.repeat(length) + '\n', 'utf8'));
     return this;
+  }
+
+  keyValue(leftText, rightText, fallbackStr) {
+    if (this.isScaledRaster) {
+      const buf = renderKeyValueLineToRaster(leftText, rightText, {
+        ...this._paperOpt(),
+        bold: this.currentBold,
+        fontSize: this._scaledPx()
+      });
+      if (buf && buf.length > 0) {
+        this.bufferList.push(CMD_ALIGN_LEFT, buf, Buffer.from([0x0A]));
+        return this;
+      }
+    }
+    return this.text(fallbackStr);
   }
 
   feed(lines = 3) {
@@ -105,9 +178,8 @@ function formatKOT(data) {
   const mg = '';
 
   const isMarathi = data.lang === 'mr' || data.isMarathi || (data.items && data.items.some(i => containsDevanagari(i.name)));
-  const paperOpt = { paperSize: is58mm ? '58mm' : '80mm' };
-
-  const builder = new EscposBuilder(is58mm);
+  const builder = new EscposBuilder(is58mm, data.printFontSize);
+  const paperOpt = { paperSize: is58mm ? '58mm' : '80mm', printFontSize: builder.printFontSize };
   const dateStr = formatDateTimeDDMMYYYY(new Date(), { includeSeconds: true, includeComma: false });
 
   let tStr = String(data.table);
@@ -118,17 +190,20 @@ function formatKOT(data) {
     tStr += ` - ${data.floor}`;
   }
 
+  const kotTitleEn = data.isCancelledKot ? 'CANCELLED ITEMS KOT' : 'KITCHEN ORDER';
+  const kotTitleMr = data.isCancelledKot ? 'रद्द केलेले पदार्थ KOT' : 'किचन ऑर्डर';
+
   if (isMarathi) {
-    const titleBuf = renderTextLineToRaster('किचन ऑर्डर', { ...paperOpt, isTitle: true, align: 'center' });
+    const titleBuf = renderTextLineToRaster(kotTitleMr, { ...paperOpt, isTitle: true, align: 'center' });
     if (titleBuf.length > 0) {
       builder.alignCenter();
       builder.bufferList.push(titleBuf);
       builder.bufferList.push(Buffer.from([0x0A]));
     } else {
-      builder.alignCenter().setFontDouble().bold().text(mg + 'KITCHEN ORDER');
+      builder.alignCenter().setFontDouble().bold().text(mg + kotTitleEn);
     }
   } else {
-    builder.alignCenter().setFontDouble().bold().text(mg + 'KITCHEN ORDER');
+    builder.alignCenter().setFontDouble().bold().text(mg + kotTitleEn);
   }
 
   builder.setFontNormal().bold(false).line('=', LINE_WIDTH);
@@ -203,6 +278,14 @@ function formatKOT(data) {
     } else {
       builder.bold(true).text(mg + padText('ITEM', itemLen) + ' ' + padText('QTY', qtyLen, 'right')).bold(false);
     }
+  } else if (builder.isScaledRaster) {
+    const headerBuf = renderTableHeaderToRaster({ ...paperOpt, isKOT: true, isAscii: true });
+    if (headerBuf.length > 0) {
+      builder.bufferList.push(headerBuf);
+      builder.bufferList.push(Buffer.from([0x0A]));
+    } else {
+      builder.bold(true).text(mg + padText('ITEM', itemLen) + ' ' + padText('QTY', qtyLen, 'right')).bold(false);
+    }
   } else {
     builder.bold(true).text(mg + padText('ITEM', itemLen) + ' ' + padText('QTY', qtyLen, 'right')).bold(false);
   }
@@ -214,9 +297,9 @@ function formatKOT(data) {
       builder.bufferList.push(Buffer.from([0x0A]));
       return;
     }
-    if (containsDevanagari(item.name) || containsDevanagari(item.notes)) {
+    if (builder.isScaledRaster || containsDevanagari(item.name) || containsDevanagari(item.notes)) {
       try {
-        const rasterBuf = renderKOTItemRowToRaster(item, { paperSize: is58mm ? '58mm' : '80mm' });
+        const rasterBuf = renderKOTItemRowToRaster(item, paperOpt);
         if (rasterBuf && rasterBuf.length > 0) {
           builder.bufferList.push(rasterBuf);
           builder.bufferList.push(Buffer.from([0x0A]));
@@ -471,7 +554,8 @@ function formatBill(data) {
   const LINE_WIDTH = data.charLimit ? Number(data.charLimit) : (is58mm ? 31 : 42);
   const mg = '';
 
-  const builder = new EscposBuilder(is58mm);
+  const builder = new EscposBuilder(is58mm, data.printFontSize);
+  const paperOpt = { paperSize: is58mm ? '58mm' : '80mm', printFontSize: builder.printFontSize };
 
   const ACTUAL_ITEM_LEN = is58mm ? 15 : (LINE_WIDTH === 48 ? 25 : 19);
   const PRC_LEN = is58mm ? 5 : 8;
@@ -483,12 +567,26 @@ function formatBill(data) {
   if (isToken) {
     builder.alignLeft();
     builder.bold(true);
-    builder.text(
-      mg + padText('ITEM', ACTUAL_ITEM_LEN) + ' ' +
-      padText('PRICE', PRC_LEN, 'right') + ' ' +
-      padText('QTY', QTY_LEN, 'right') + ' ' +
-      padText('TOTAL', TOT_LEN, 'right')
-    );
+    if (builder.isScaledRaster) {
+      const hdrBuf = renderTableHeaderToRaster({ ...paperOpt, isKOT: false, isAscii: true, priceFirst: true });
+      if (hdrBuf.length > 0) {
+        builder.bufferList.push(hdrBuf, Buffer.from([0x0A]));
+      } else {
+        builder.text(
+          mg + padText('ITEM', ACTUAL_ITEM_LEN) + ' ' +
+          padText('PRICE', PRC_LEN, 'right') + ' ' +
+          padText('QTY', QTY_LEN, 'right') + ' ' +
+          padText('TOTAL', TOT_LEN, 'right')
+        );
+      }
+    } else {
+      builder.text(
+        mg + padText('ITEM', ACTUAL_ITEM_LEN) + ' ' +
+        padText('PRICE', PRC_LEN, 'right') + ' ' +
+        padText('QTY', QTY_LEN, 'right') + ' ' +
+        padText('TOTAL', TOT_LEN, 'right')
+      );
+    }
     builder.line('-', LINE_WIDTH);
     builder.bold(false);
 
@@ -501,9 +599,11 @@ function formatBill(data) {
         builder.bufferList.push(Buffer.from([0x0A]));
         return;
       }
-      if (containsDevanagari(i.name) || containsDevanagari(i.notes)) {
+      if (builder.isScaledRaster || containsDevanagari(i.name) || containsDevanagari(i.notes)) {
         try {
-          const rasterBuf = renderItemRowToRaster(i, { paperSize: is58mm ? '58mm' : '80mm' });
+          const isAsciiRow = !containsDevanagari(i.name) && !containsDevanagari(i.notes);
+          const rowPayload = isAsciiRow ? { ...i, qty, price: Math.round(i.price), amt: Math.round(i.price * qty) } : i;
+          const rasterBuf = renderItemRowToRaster(rowPayload, { ...paperOpt, priceFirst: isAsciiRow });
           if (rasterBuf && rasterBuf.length > 0) {
             builder.bufferList.push(rasterBuf);
             builder.bufferList.push(Buffer.from([0x0A]));
@@ -544,22 +644,25 @@ function formatBill(data) {
 
     let addedSubItems = false;
     if (subtotalVal > 0 && (gstVal > 0 || cgstVal > 0 || sgstVal > 0 || data.discountPercentage > 0 || roundOffVal > 0)) {
-      builder.text(mg + padText(`Subtotal:`, LINE_WIDTH - TOT_LEN, 'right') + padText(subtotalVal.toFixed(2), TOT_LEN, 'right'));
+      builder.keyValue('Subtotal:', subtotalVal.toFixed(2), mg + padText(`Subtotal:`, LINE_WIDTH - TOT_LEN, 'right') + padText(subtotalVal.toFixed(2), TOT_LEN, 'right'));
       addedSubItems = true;
     }
 
     if (gstVal > 0) {
-      builder.text(mg + padText(`GST (${data.gst_percentage || 0}%):`, LINE_WIDTH - TOT_LEN, 'right') + padText(gstVal.toFixed(2), TOT_LEN, 'right'));
+      const gstLbl = `GST (${data.gst_percentage || 0}%):`;
+      builder.keyValue(gstLbl, gstVal.toFixed(2), mg + padText(gstLbl, LINE_WIDTH - TOT_LEN, 'right') + padText(gstVal.toFixed(2), TOT_LEN, 'right'));
       addedSubItems = true;
     }
 
     if (cgstVal > 0) {
-      builder.text(mg + padText(`CGST (${data.cgst_percentage || 0}%):`, LINE_WIDTH - TOT_LEN, 'right') + padText(cgstVal.toFixed(2), TOT_LEN, 'right'));
+      const cgstLbl = `CGST (${data.cgst_percentage || 0}%):`;
+      builder.keyValue(cgstLbl, cgstVal.toFixed(2), mg + padText(cgstLbl, LINE_WIDTH - TOT_LEN, 'right') + padText(cgstVal.toFixed(2), TOT_LEN, 'right'));
       addedSubItems = true;
     }
 
     if (sgstVal > 0) {
-      builder.text(mg + padText(`SGST (${data.sgst_percentage || 0}%):`, LINE_WIDTH - TOT_LEN, 'right') + padText(sgstVal.toFixed(2), TOT_LEN, 'right'));
+      const sgstLbl = `SGST (${data.sgst_percentage || 0}%):`;
+      builder.keyValue(sgstLbl, sgstVal.toFixed(2), mg + padText(sgstLbl, LINE_WIDTH - TOT_LEN, 'right') + padText(sgstVal.toFixed(2), TOT_LEN, 'right'));
       addedSubItems = true;
     }
 
@@ -568,15 +671,16 @@ function formatBill(data) {
       ? parseFloat(data.discountAmount)
       : ((data.discount_amount !== undefined && data.discount_amount !== null) ? parseFloat(data.discount_amount) : ((subtotalVal + gstVal + cgstVal + sgstVal) - (finalAmount - roundOffVal)));
     if (isAmountDisc && discAmt > 0) {
-      builder.text(mg + padText(`Disc (Fixed):`, LINE_WIDTH - TOT_LEN, 'right') + padText('-' + discAmt.toFixed(2), TOT_LEN, 'right'));
+      builder.keyValue('Disc (Fixed):', '-' + discAmt.toFixed(2), mg + padText(`Disc (Fixed):`, LINE_WIDTH - TOT_LEN, 'right') + padText('-' + discAmt.toFixed(2), TOT_LEN, 'right'));
       addedSubItems = true;
     } else if (data.discountPercentage > 0 && discAmt > 0) {
-      builder.text(mg + padText(`Disc (${data.discountPercentage}%):`, LINE_WIDTH - TOT_LEN, 'right') + padText('-' + discAmt.toFixed(2), TOT_LEN, 'right'));
+      const discLbl = `Disc (${data.discountPercentage}%):`;
+      builder.keyValue(discLbl, '-' + discAmt.toFixed(2), mg + padText(discLbl, LINE_WIDTH - TOT_LEN, 'right') + padText('-' + discAmt.toFixed(2), TOT_LEN, 'right'));
       addedSubItems = true;
     }
 
     if (roundOffVal > 0) {
-      builder.text(mg + padText(`Round Off:`, LINE_WIDTH - TOT_LEN, 'right') + padText('+' + roundOffVal.toFixed(2), TOT_LEN, 'right'));
+      builder.keyValue('Round Off:', '+' + roundOffVal.toFixed(2), mg + padText(`Round Off:`, LINE_WIDTH - TOT_LEN, 'right') + padText('+' + roundOffVal.toFixed(2), TOT_LEN, 'right'));
       addedSubItems = true;
     }
 
@@ -585,7 +689,7 @@ function formatBill(data) {
     }
 
     const totalText = 'TOTAL: Rs ' + Math.round(finalAmount);
-    builder.bold(true).text(mg + padText(totalText, LINE_WIDTH, 'right')).bold(false);
+    builder.alignRight().bold(true).text(builder.isScaledRaster ? totalText : mg + padText(totalText, LINE_WIDTH, 'right')).bold(false).alignLeft();
     builder.line('-', LINE_WIDTH);
 
     // Add ESC/POS Bitmap Raster Branding Footer ("⚡ Powered by BestBill™")
@@ -629,7 +733,6 @@ function formatBill(data) {
 
   builder.alignLeft();
   const isMarathi = data.lang === 'mr' || data.isMarathi || (data.items && data.items.some(i => containsDevanagari(i.name)));
-  const paperOpt = { paperSize: is58mm ? '58mm' : '80mm' };
 
   builder.alignLeft();
   builder.bold(true);
@@ -728,6 +831,19 @@ function formatBill(data) {
         padText('TOTAL', TOT_LEN, 'right')
       );
     }
+  } else if (builder.isScaledRaster) {
+    const headerBuf = renderTableHeaderToRaster({ ...paperOpt, isKOT: false, isAscii: true, priceFirst: true });
+    if (headerBuf.length > 0) {
+      builder.bufferList.push(headerBuf);
+      builder.bufferList.push(Buffer.from([0x0A]));
+    } else {
+      builder.text(
+        mg + padText('ITEM', ACTUAL_ITEM_LEN) + ' ' +
+        padText('PRICE', PRC_LEN, 'right') + ' ' +
+        padText('QTY', QTY_LEN, 'right') + ' ' +
+        padText('TOTAL', TOT_LEN, 'right')
+      );
+    }
   } else {
     builder.text(
       mg + padText('ITEM', ACTUAL_ITEM_LEN) + ' ' +
@@ -741,12 +857,22 @@ function formatBill(data) {
 
   if (data.room_charge > 0) {
     const rDays = data.booking_days || 1;
-    builder.text(
-      mg + padText('Room Charge', ACTUAL_ITEM_LEN) + ' ' +
-      padText(Math.round(data.room_charge / rDays), PRC_LEN, 'right') + ' ' +
-      padText(rDays, QTY_LEN, 'right') + ' ' +
-      padText(Math.round(data.room_charge), TOT_LEN, 'right')
-    );
+    if (builder.isScaledRaster) {
+      const roomBuf = renderItemRowToRaster(
+        { name: 'Room Charge', price: Math.round(data.room_charge / rDays), qty: rDays, amt: Math.round(data.room_charge) },
+        { ...paperOpt, priceFirst: true }
+      );
+      if (roomBuf && roomBuf.length > 0) {
+        builder.bufferList.push(roomBuf, Buffer.from([0x0A]));
+      }
+    } else {
+      builder.text(
+        mg + padText('Room Charge', ACTUAL_ITEM_LEN) + ' ' +
+        padText(Math.round(data.room_charge / rDays), PRC_LEN, 'right') + ' ' +
+        padText(rDays, QTY_LEN, 'right') + ' ' +
+        padText(Math.round(data.room_charge), TOT_LEN, 'right')
+      );
+    }
   }
 
   (data.items || []).forEach(i => {
@@ -758,9 +884,11 @@ function formatBill(data) {
       builder.bufferList.push(Buffer.from([0x0A]));
       return;
     }
-    if (containsDevanagari(i.name) || containsDevanagari(i.notes)) {
+    if (builder.isScaledRaster || containsDevanagari(i.name) || containsDevanagari(i.notes)) {
       try {
-        const rasterBuf = renderItemRowToRaster(i, { paperSize: is58mm ? '58mm' : '80mm' });
+        const isAsciiRow = !containsDevanagari(i.name) && !containsDevanagari(i.notes);
+        const rowPayload = isAsciiRow ? { ...i, qty, price: Math.round(i.price), amt: Math.round(i.price * qty) } : i;
+        const rasterBuf = renderItemRowToRaster(rowPayload, { ...paperOpt, priceFirst: isAsciiRow });
         if (rasterBuf && rasterBuf.length > 0) {
           builder.bufferList.push(rasterBuf);
           builder.bufferList.push(Buffer.from([0x0A]));
@@ -802,25 +930,25 @@ function formatBill(data) {
   let addedSubItems = false;
   if (subtotalVal > 0 && (gstVal > 0 || cgstVal > 0 || sgstVal > 0 || data.discountPercentage > 0 || roundOffVal > 0)) {
     const subtotalLabel = isMarathi ? `उपएकूण:` : `Subtotal:`;
-    builder.text(mg + padText(subtotalLabel, LINE_WIDTH - TOT_LEN, 'right') + padText(subtotalVal.toFixed(2), TOT_LEN, 'right'));
+    builder.keyValue(subtotalLabel, subtotalVal.toFixed(2), mg + padText(subtotalLabel, LINE_WIDTH - TOT_LEN, 'right') + padText(subtotalVal.toFixed(2), TOT_LEN, 'right'));
     addedSubItems = true;
   }
 
   if (gstVal > 0) {
     const gstLabel = isMarathi ? `जीएसटी (${data.gst_percentage || 0}%):` : `GST (${data.gst_percentage || 0}%):`;
-    builder.text(mg + padText(gstLabel, LINE_WIDTH - TOT_LEN, 'right') + padText(gstVal.toFixed(2), TOT_LEN, 'right'));
+    builder.keyValue(gstLabel, gstVal.toFixed(2), mg + padText(gstLabel, LINE_WIDTH - TOT_LEN, 'right') + padText(gstVal.toFixed(2), TOT_LEN, 'right'));
     addedSubItems = true;
   }
 
   if (cgstVal > 0) {
     const cgstLabel = isMarathi ? `सीजीएसटी (${data.cgst_percentage || 0}%):` : `CGST (${data.cgst_percentage || 0}%):`;
-    builder.text(mg + padText(cgstLabel, LINE_WIDTH - TOT_LEN, 'right') + padText(cgstVal.toFixed(2), TOT_LEN, 'right'));
+    builder.keyValue(cgstLabel, cgstVal.toFixed(2), mg + padText(cgstLabel, LINE_WIDTH - TOT_LEN, 'right') + padText(cgstVal.toFixed(2), TOT_LEN, 'right'));
     addedSubItems = true;
   }
 
   if (sgstVal > 0) {
     const sgstLabel = isMarathi ? `एसजीएसटी (${data.sgst_percentage || 0}%):` : `SGST (${data.sgst_percentage || 0}%):`;
-    builder.text(mg + padText(sgstLabel, LINE_WIDTH - TOT_LEN, 'right') + padText(sgstVal.toFixed(2), TOT_LEN, 'right'));
+    builder.keyValue(sgstLabel, sgstVal.toFixed(2), mg + padText(sgstLabel, LINE_WIDTH - TOT_LEN, 'right') + padText(sgstVal.toFixed(2), TOT_LEN, 'right'));
     addedSubItems = true;
   }
 
@@ -830,17 +958,17 @@ function formatBill(data) {
     : ((data.discount_amount !== undefined && data.discount_amount !== null) ? parseFloat(data.discount_amount) : ((subtotalVal + gstVal + cgstVal + sgstVal) - (finalAmount - roundOffVal)));
   if (isAmountDisc && discAmt > 0) {
     const discLabel = isMarathi ? `सूट (निश्चित):` : `Disc (Fixed):`;
-    builder.text(mg + padText(discLabel, LINE_WIDTH - TOT_LEN, 'right') + padText('-' + discAmt.toFixed(2), TOT_LEN, 'right'));
+    builder.keyValue(discLabel, '-' + discAmt.toFixed(2), mg + padText(discLabel, LINE_WIDTH - TOT_LEN, 'right') + padText('-' + discAmt.toFixed(2), TOT_LEN, 'right'));
     addedSubItems = true;
   } else if (data.discountPercentage > 0 && discAmt > 0) {
     const discLabel = isMarathi ? `सूट (${data.discountPercentage}%):` : `Disc (${data.discountPercentage}%):`;
-    builder.text(mg + padText(discLabel, LINE_WIDTH - TOT_LEN, 'right') + padText('-' + discAmt.toFixed(2), TOT_LEN, 'right'));
+    builder.keyValue(discLabel, '-' + discAmt.toFixed(2), mg + padText(discLabel, LINE_WIDTH - TOT_LEN, 'right') + padText('-' + discAmt.toFixed(2), TOT_LEN, 'right'));
     addedSubItems = true;
   }
 
   if (roundOffVal > 0) {
     const roundOffLabel = isMarathi ? `राउंड ऑफ:` : `Round Off:`;
-    builder.text(mg + padText(roundOffLabel, LINE_WIDTH - TOT_LEN, 'right') + padText('+' + roundOffVal.toFixed(2), TOT_LEN, 'right'));
+    builder.keyValue(roundOffLabel, '+' + roundOffVal.toFixed(2), mg + padText(roundOffLabel, LINE_WIDTH - TOT_LEN, 'right') + padText('+' + roundOffVal.toFixed(2), TOT_LEN, 'right'));
     addedSubItems = true;
   }
 
@@ -858,7 +986,7 @@ function formatBill(data) {
       builder.bold(true).text(mg + padText(totalText, LINE_WIDTH, 'right')).bold(false);
     }
   } else {
-    builder.bold(true).text(mg + padText(totalText, LINE_WIDTH, 'right')).bold(false);
+    builder.alignRight().bold(true).text(builder.isScaledRaster ? totalText : mg + padText(totalText, LINE_WIDTH, 'right')).bold(false).alignLeft();
   }
   builder.line('-', LINE_WIDTH);
 
@@ -869,15 +997,15 @@ function formatBill(data) {
     const payModeLabel = String(data.settlementPaymentMethod || data.paymentMethod || 'CASH').toUpperCase();
     const CREDIT_VAL_LEN = 12;
 
-    builder.bold(true).text(mg + padText('CREDIT SETTLEMENT SUMMARY', LINE_WIDTH, 'center')).bold(false);
+    builder.alignCenter().bold(true).text(builder.isScaledRaster ? 'CREDIT SETTLEMENT SUMMARY' : mg + padText('CREDIT SETTLEMENT SUMMARY', LINE_WIDTH, 'center')).bold(false).alignLeft();
     if (payNow > 0) {
-      builder.text(mg + padText(`Paid Now (${payModeLabel}):`, LINE_WIDTH - CREDIT_VAL_LEN, 'left') + padText(`Rs ${payNow.toFixed(2)}`, CREDIT_VAL_LEN, 'right'));
+      builder.keyValue(`Paid Now (${payModeLabel}):`, `Rs ${payNow.toFixed(2)}`, mg + padText(`Paid Now (${payModeLabel}):`, LINE_WIDTH - CREDIT_VAL_LEN, 'left') + padText(`Rs ${payNow.toFixed(2)}`, CREDIT_VAL_LEN, 'right'));
     }
-    builder.text(mg + padText('Total Paid:', LINE_WIDTH - CREDIT_VAL_LEN, 'left') + padText(`Rs ${totalPaidVal.toFixed(2)}`, CREDIT_VAL_LEN, 'right'));
+    builder.keyValue('Total Paid:', `Rs ${totalPaidVal.toFixed(2)}`, mg + padText('Total Paid:', LINE_WIDTH - CREDIT_VAL_LEN, 'left') + padText(`Rs ${totalPaidVal.toFixed(2)}`, CREDIT_VAL_LEN, 'right'));
     if (remVal > 0.005) {
-      builder.bold(true).text(mg + padText('Balance Remaining:', LINE_WIDTH - CREDIT_VAL_LEN, 'left') + padText(`Rs ${remVal.toFixed(2)}`, CREDIT_VAL_LEN, 'right')).bold(false);
+      builder.bold(true).keyValue('Balance Remaining:', `Rs ${remVal.toFixed(2)}`, mg + padText('Balance Remaining:', LINE_WIDTH - CREDIT_VAL_LEN, 'left') + padText(`Rs ${remVal.toFixed(2)}`, CREDIT_VAL_LEN, 'right')).bold(false);
     } else {
-      builder.bold(true).text(mg + padText('STATUS: CREDIT SETTLED IN FULL', LINE_WIDTH, 'center')).bold(false);
+      builder.alignCenter().bold(true).text(builder.isScaledRaster ? 'STATUS: CREDIT SETTLED IN FULL' : mg + padText('STATUS: CREDIT SETTLED IN FULL', LINE_WIDTH, 'center')).bold(false).alignLeft();
     }
     builder.line('-', LINE_WIDTH);
   }
@@ -899,7 +1027,7 @@ function formatBill(data) {
       builder.alignLeft().text(mg + padText('Thank You! Visit Again!', LINE_WIDTH, 'center'));
     }
   } else {
-    builder.alignLeft().text(mg + padText('Thank You! Visit Again!', LINE_WIDTH, 'center'));
+    builder.alignCenter().text(builder.isScaledRaster ? 'Thank You! Visit Again!' : mg + padText('Thank You! Visit Again!', LINE_WIDTH, 'center')).alignLeft();
   }
   builder.bold(false);
 
@@ -943,20 +1071,25 @@ function formatBill(data) {
  */
 function formatCancelOrder(data) {
   const is58mm = (data.printerSize === '58mm');
-  const builder = new EscposBuilder(is58mm);
+  const builder = new EscposBuilder(is58mm, data.printFontSize);
   const LINE_WIDTH = data.charLimit || (is58mm ? 31 : 42);
 
   let sidePad = 0;
   if (!is58mm && LINE_WIDTH >= 42) {
     sidePad = Math.floor((LINE_WIDTH - 42) / 2);
   }
-  const mg = ' '.repeat(sidePad);
+  const mg = builder.isScaledRaster ? '' : ' '.repeat(sidePad);
 
   builder.alignCenter().setFontDouble().bold(true).text('*** CANCELLED ORDER ***').bold(false).setFontNormal();
   builder.line('=', LINE_WIDTH);
 
-  const orderNumStr = String(data.orderNumber || data.id || 'N/A');
-  builder.alignLeft().bold(true).text(mg + padText(`TABLE NO: ${data.table || 'N/A'}`, LINE_WIDTH - 15) + padText(`ORD NO: #${orderNumStr}`, 15, 'right')).bold(false);
+  const rawOrderNum = String(data.orderNumber || data.id || 'N/A').trim();
+  const displayOrd = rawOrderNum.toUpperCase().startsWith('ORD-') ? rawOrderNum : `#${rawOrderNum}`;
+  builder.alignLeft().bold(true).keyValue(
+    `TABLE NO: ${data.table || 'N/A'}`,
+    `ORD NO: ${displayOrd}`,
+    mg + padText(`TABLE NO: ${data.table || 'N/A'}`, LINE_WIDTH - 15) + padText(`ORD NO: ${displayOrd}`, 15, 'right')
+  ).bold(false);
 
   const cDate = data.cancelDate ? new Date(data.cancelDate) : new Date();
   builder.text(mg + `DATE: ${formatDateTimeDDMMYYYY(cDate, { includeComma: false })}`);
@@ -973,10 +1106,23 @@ function formatCancelOrder(data) {
   const ACTUAL_ITEM_LEN = LINE_WIDTH - (PRC_LEN + QTY_LEN + TOT_LEN + 3);
 
   const isMarathi = data.items && data.items.some(i => containsDevanagari(i.name));
-  const paperOpt = { paperSize: is58mm ? '58mm' : '80mm' };
+  const paperOpt = { paperSize: is58mm ? '58mm' : '80mm', printFontSize: builder.printFontSize };
 
   if (isMarathi) {
     const headerBuf = renderTableHeaderToRaster({ ...paperOpt, isKOT: false });
+    if (headerBuf.length > 0) {
+      builder.bufferList.push(headerBuf);
+      builder.bufferList.push(Buffer.from([0x0A]));
+    } else {
+      builder.bold(true).text(
+        mg + padText('ITEM', ACTUAL_ITEM_LEN) + ' ' +
+        padText('PRICE', PRC_LEN, 'right') + ' ' +
+        padText('QTY', QTY_LEN, 'right') + ' ' +
+        padText('TOTAL', TOT_LEN, 'right')
+      ).bold(false);
+    }
+  } else if (builder.isScaledRaster) {
+    const headerBuf = renderTableHeaderToRaster({ ...paperOpt, isKOT: false, isAscii: true, priceFirst: true });
     if (headerBuf.length > 0) {
       builder.bufferList.push(headerBuf);
       builder.bufferList.push(Buffer.from([0x0A]));
@@ -1004,9 +1150,11 @@ function formatCancelOrder(data) {
     const price = parseFloat(i.price || 0);
     const amt = price * qty;
 
-    if (containsDevanagari(i.name) || containsDevanagari(i.notes)) {
+    if (builder.isScaledRaster || containsDevanagari(i.name) || containsDevanagari(i.notes)) {
       try {
-        const rasterBuf = renderItemRowToRaster({ ...i, qty, amt, price }, { paperSize: is58mm ? '58mm' : '80mm' });
+        const isAsciiRow = !containsDevanagari(i.name) && !containsDevanagari(i.notes);
+        const rowPayload = isAsciiRow ? { ...i, qty, amt: Math.round(amt), price: Math.round(price) } : { ...i, qty, amt, price };
+        const rasterBuf = renderItemRowToRaster(rowPayload, { ...paperOpt, priceFirst: isAsciiRow });
         if (rasterBuf && rasterBuf.length > 0) {
           builder.bufferList.push(rasterBuf);
           builder.bufferList.push(Buffer.from([0x0A]));
@@ -1041,7 +1189,7 @@ function formatCancelOrder(data) {
       builder.bold(true).text(mg + padText(totalText, LINE_WIDTH, 'right')).bold(false);
     }
   } else {
-    builder.bold(true).text(mg + padText(totalText, LINE_WIDTH, 'right')).bold(false);
+    builder.alignRight().bold(true).text(builder.isScaledRaster ? totalText : mg + padText(totalText, LINE_WIDTH, 'right')).bold(false).alignLeft();
   }
 
   builder.line('=', LINE_WIDTH);

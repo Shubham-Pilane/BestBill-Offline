@@ -1,12 +1,13 @@
 import { useState, useEffect, useMemo, useRef } from 'react';
 import api from '../services/api';
 import { toast } from 'react-hot-toast';
-import { X, Plus, Minus, Receipt, Send, MessageSquare, MessageCircle, Utensils, Trash2, ChevronRight, ChevronDown, ChevronsDown, IndianRupee, Clock, Check, CheckCircle, Phone, ArrowLeft, RefreshCcw, Wallet, Printer, Search, Edit2, Pin, FileText } from 'lucide-react';
+import { X, Plus, Minus, Receipt, Send, MessageSquare, MessageCircle, Utensils, Trash2, ChevronRight, ChevronDown, ChevronsDown, IndianRupee, Clock, Check, CheckCircle, Phone, ArrowLeft, RefreshCcw, Wallet, Printer, Search, Edit2, Pin, FileText, Ban } from 'lucide-react';
 import { QRCodeCanvas } from 'qrcode.react';
 import { useAuth } from '../context/AuthContext';
 import { useLanguage } from '../context/LanguageContext';
 import { getMenuLanguage, getLocalizedItemName } from '../utils/languageHelpers';
 import SwapModal from './SwapModal';
+import CancelledItemsModal from './CancelledItemsModal';
 import { formatDateTimeDDMMYYYY } from '../utils/dateFormat';
 
 const categoryMarathiMap = {
@@ -58,6 +59,9 @@ const OrderModal = ({ table, onClose, initialMenu, allTables: passedTables, floo
   const [discount, setDiscount] = useState('');
   const [discountType, setDiscountType] = useState('percentage');
   const [uncheckedDiscountItemIds, setUncheckedDiscountItemIds] = useState(new Set());
+  const [cancelledItems, setCancelledItems] = useState([]);
+  const [showCancelledItemsModal, setShowCancelledItemsModal] = useState(false);
+  const [printingCancelledKot, setPrintingCancelledKot] = useState(false);
   const [isSwapModalOpen, setSwapModalOpen] = useState(false);
   const [allTables, setAllTables] = useState(passedTables || []);
   const [searchQuery, setSearchQuery] = useState('');
@@ -321,15 +325,16 @@ const OrderModal = ({ table, onClose, initialMenu, allTables: passedTables, floo
         ]);
 
         if (needsStaticFetch) {
-            setCategories(catRes.data || []);
-            setAllTables(tablesRes.data || []);
+          setCategories(catRes.data || []);
+          setAllTables(tablesRes.data || []);
         } else {
-            setAllTables(passedTables || []);
+          setAllTables(passedTables || []);
         }
         setOrderItems(orderRes.data.items || []);
-        
+        setCancelledItems(orderRes.data.cancelledItems || []);
+
         await fetchAllMenu();
-        
+
         setLoading(false);
       } catch (err) {
         console.error('Modal Init Error:', err);
@@ -400,7 +405,7 @@ const OrderModal = ({ table, onClose, initialMenu, allTables: passedTables, floo
         const marathiName = (i.marathi_name || '').toLowerCase();
         const categoryName = (i.category_name || '').toLowerCase();
         if (name.includes(trimmedQuery) || marathiName.includes(trimmedQuery) || categoryName.includes(trimmedQuery)) return true;
-        
+
         let patternIdx = 0;
         for (let char of name) {
           if (char === query[patternIdx]) patternIdx++;
@@ -426,7 +431,7 @@ const OrderModal = ({ table, onClose, initialMenu, allTables: passedTables, floo
     setTotalPages(Math.ceil(filtered.length / 10) || 1);
     const startIndex = (currentPage - 1) * 10;
     setItems(filtered.slice(startIndex, startIndex + 10));
-    
+
     if (searchQuery.trim().length > 0) {
       setSuggestions(filtered);
     } else {
@@ -476,7 +481,7 @@ const OrderModal = ({ table, onClose, initialMenu, allTables: passedTables, floo
   const updateQuantity = async (itemId, change) => {
     const item = orderItems.find(i => i.id === itemId);
     if (!item) return;
-    
+
     const newQty = item.quantity + change;
     if (newQty < 1) return removeFromOrder(itemId);
 
@@ -485,7 +490,10 @@ const OrderModal = ({ table, onClose, initialMenu, allTables: passedTables, floo
     setOrderItems(prev => prev.map(i => i.id === itemId ? { ...i, quantity: newQty } : i));
 
     try {
-      await api.put(`/tables/${table.id}/order/items/${itemId}`, { quantity: newQty });
+      const res = await api.put(`/tables/${table.id}/order/items/${itemId}`, { quantity: newQty });
+      if (res.data?.cancelledItems) {
+        setCancelledItems(res.data.cancelledItems);
+      }
       // We rely entirely on our optimistic state, no need to overwrite with API response
     } catch (err) {
       if (err.response?.status !== 404) {
@@ -497,16 +505,19 @@ const OrderModal = ({ table, onClose, initialMenu, allTables: passedTables, floo
 
   const removeFromOrder = async (itemId) => {
     if (!itemId || syncingItems.has(itemId)) return;
-    
+
     const originalItems = [...orderItems];
     setSyncingItems(prev => new Set(prev).add(itemId));
     setOrderItems(prev => prev.filter(i => i.id !== itemId));
-    
+
     try {
       const res = await api.delete(`/tables/${table.id}/order/items/${itemId}`);
+      if (res.data?.cancelledItems) {
+        setCancelledItems(res.data.cancelledItems);
+      }
       if (res.data.order_deleted) {
-         toast.success('Table Cleared', { icon: '✨' });
-         onClose();
+        toast.success('Table Cleared', { icon: '✨' });
+        onClose();
       }
     } catch (err) {
       setOrderItems(originalItems);
@@ -629,7 +640,7 @@ const OrderModal = ({ table, onClose, initialMenu, allTables: passedTables, floo
         })
         .map(i => i.id !== undefined && i.id !== null ? i.id : i.menu_item_id);
 
-      const res = await api.post(`/tables/${table.id}/bill`, { 
+      const res = await api.post(`/tables/${table.id}/bill`, {
         discount_percentage: orderCalculations.discountPct,
         discount_type: discountType,
         discount_amount: orderCalculations.discountAmount,
@@ -641,10 +652,10 @@ const OrderModal = ({ table, onClose, initialMenu, allTables: passedTables, floo
       setShowBill(true);
       toast.success('Bill finalized!', {
         icon: '🧾',
-        style: { 
-          borderRadius: '16px', 
-          background: 'var(--bg-card)', 
-          color: 'var(--text-primary)', 
+        style: {
+          borderRadius: '16px',
+          background: 'var(--bg-card)',
+          color: 'var(--text-primary)',
           fontWeight: 900,
           border: '1px solid var(--border-color, #e2e8f0)',
           boxShadow: '0 10px 25px -5px rgba(0, 0, 0, 0.15)'
@@ -663,24 +674,46 @@ const OrderModal = ({ table, onClose, initialMenu, allTables: passedTables, floo
         waiter: user?.name || 'Waiter',
         notes: kitchenNotes
       });
-      
+
       if (res.data && res.data.success === false) {
-          toast.error(res.data.message || 'No new item added to cart', { id: t });
-          return;
+        toast.error(res.data.message || 'No new item added to cart', { id: t });
+        return;
       }
-      
+
       toast.success('KOT sent to kitchen successfully!', { id: t });
-      
+
       if (table.table_number !== 'Parcel Counter') {
         onClose();
         // Force navigation to dashboard just in case the user feels they are not redirected
         if (window.location.hash !== '#/') {
-            window.location.hash = '#/';
+          window.location.hash = '#/';
         }
       }
     } catch (err) {
       const errorMsg = err.response?.data?.message || 'Failed to print KOT';
       toast.error(errorMsg, { id: t });
+    }
+  };
+
+  const handlePrintCancelledKot = async () => {
+    setPrintingCancelledKot(true);
+    const tToast = toast.loading('Sending Cancelled Items KOT to printer...');
+    try {
+      const res = await api.post(`/tables/${table.id}/order/cancelled-kot`, {
+        waiter: user?.name || 'Waiter'
+      });
+      if (res.data?.cancelledItems) {
+        setCancelledItems(res.data.cancelledItems);
+      }
+      if (res.data?.success === false) {
+        toast.error(res.data.message || 'No new cancelled items to print', { id: tToast });
+        return;
+      }
+      toast.success('Cancelled Items KOT printed!', { id: tToast });
+    } catch (err) {
+      toast.error(err.response?.data?.message || 'Failed to print Cancelled Items KOT', { id: tToast });
+    } finally {
+      setPrintingCancelledKot(false);
     }
   };
   const printBill = async () => {
@@ -689,7 +722,7 @@ const OrderModal = ({ table, onClose, initialMenu, allTables: passedTables, floo
     try {
       const cashVal = selectedPaymentMethod === 'partial' ? parseFloat(partialCashAmount || 0) : undefined;
       const onlineVal = selectedPaymentMethod === 'partial' ? parseFloat(partialOnlineAmount || 0) : undefined;
-      await api.post(`/bills/${billData.id}/print`, { 
+      await api.post(`/bills/${billData.id}/print`, {
         paymentMethod: selectedPaymentMethod,
         cash_amount: cashVal,
         online_amount: onlineVal
@@ -734,63 +767,63 @@ const OrderModal = ({ table, onClose, initialMenu, allTables: passedTables, floo
 
   const confirmPayment = async (method = 'upi') => {
     try {
-       if (method === 'credit') {
-          const payload = {
-            bill_id: billData.id,
-            party_type: partyType,
-            amount: parseFloat(billData.final_amount),
-            vendor_id: partyType === 'vendor' ? Number(selectedVendorId) : null,
-            customer_name: partyType === 'customer' ? customerName : null,
-            customer_phone: partyType === 'customer' ? customerPhone : null
-          };
-          if (partyType === 'customer' && !customerName.trim()) {
-            return toast.error('Customer Name is required');
-          }
-          if (partyType === 'vendor' && !selectedVendorId) {
-            return toast.error('Please select a vendor');
-          }
-          await api.post('/credit/save', payload);
-          setBillData(prev => ({ ...prev, is_paid: false, payment_method: 'credit' }));
-          setIsSuccess(true);
-          toast.success('Credit Bill Recorded!');
-          setTimeout(() => {
-             onClose();
-          }, 1800);
-          return;
-       }
-       if (method === 'partial') {
-          if (!validatePartialPayment()) return;
-          const cashVal = parseFloat(partialCashAmount || 0);
-          const onlineVal = parseFloat(partialOnlineAmount || 0);
-          await api.put(`/tables/bill/${billData.id}/pay`, { 
-            method: 'partial',
-            cash_amount: cashVal,
-            online_amount: onlineVal
-          });
-          setBillData(prev => ({ 
-            ...prev, 
-            is_paid: true, 
-            payment_method: 'partial',
-            cash_amount: cashVal,
-            online_amount: onlineVal
-          }));
-          setIsSuccess(true);
-          toast.success('Transaction Completed');
-          setTimeout(() => {
-             onClose();
-          }, 1800);
-          return;
-       }
-       await api.put(`/tables/bill/${billData.id}/pay`, { method });
-       setBillData(prev => ({ ...prev, is_paid: true, payment_method: method }));
-       setIsSuccess(true);
-       toast.success('Transaction Completed');
-       
-       setTimeout(() => {
+      if (method === 'credit') {
+        const payload = {
+          bill_id: billData.id,
+          party_type: partyType,
+          amount: parseFloat(billData.final_amount),
+          vendor_id: partyType === 'vendor' ? Number(selectedVendorId) : null,
+          customer_name: partyType === 'customer' ? customerName : null,
+          customer_phone: partyType === 'customer' ? customerPhone : null
+        };
+        if (partyType === 'customer' && !customerName.trim()) {
+          return toast.error('Customer Name is required');
+        }
+        if (partyType === 'vendor' && !selectedVendorId) {
+          return toast.error('Please select a vendor');
+        }
+        await api.post('/credit/save', payload);
+        setBillData(prev => ({ ...prev, is_paid: false, payment_method: 'credit' }));
+        setIsSuccess(true);
+        toast.success('Credit Bill Recorded!');
+        setTimeout(() => {
           onClose();
-       }, 1800);
+        }, 1800);
+        return;
+      }
+      if (method === 'partial') {
+        if (!validatePartialPayment()) return;
+        const cashVal = parseFloat(partialCashAmount || 0);
+        const onlineVal = parseFloat(partialOnlineAmount || 0);
+        await api.put(`/tables/bill/${billData.id}/pay`, {
+          method: 'partial',
+          cash_amount: cashVal,
+          online_amount: onlineVal
+        });
+        setBillData(prev => ({
+          ...prev,
+          is_paid: true,
+          payment_method: 'partial',
+          cash_amount: cashVal,
+          online_amount: onlineVal
+        }));
+        setIsSuccess(true);
+        toast.success('Transaction Completed');
+        setTimeout(() => {
+          onClose();
+        }, 1800);
+        return;
+      }
+      await api.put(`/tables/bill/${billData.id}/pay`, { method });
+      setBillData(prev => ({ ...prev, is_paid: true, payment_method: method }));
+      setIsSuccess(true);
+      toast.success('Transaction Completed');
+
+      setTimeout(() => {
+        onClose();
+      }, 1800);
     } catch (err) {
-       toast.error(err.response?.data?.message || 'Payment verification failed');
+      toast.error(err.response?.data?.message || 'Payment verification failed');
     }
   };
 
@@ -799,8 +832,8 @@ const OrderModal = ({ table, onClose, initialMenu, allTables: passedTables, floo
       return toast.error('Enter a valid mobile number');
     }
     try {
-      await api.post(`/tables/${table.id}/bill/send`, { 
-        method, 
+      await api.post(`/tables/${table.id}/bill/send`, {
+        method,
         customerPhone,
         billId: billData.id
       });
@@ -881,7 +914,7 @@ const OrderModal = ({ table, onClose, initialMenu, allTables: passedTables, floo
     const preVal = subVal + taxVal + cgstVal + sgstVal;
     const finalVal = parseFloat(billData.final_amount || 0);
     const discountAmt = billData.discount_amount !== undefined ? parseFloat(billData.discount_amount) : (preVal - (finalVal - roundOffVal));
-    
+
     let msg = `*--- ${user?.hotel_name?.toUpperCase() || 'BESTBILL'} RECEIPT ---*\n`;
     if (user?.hotel_location) msg += `${user.hotel_location}\n`;
     if (user?.hotel_phone) msg += `Phone: ${user.hotel_phone}\n`;
@@ -911,7 +944,7 @@ const OrderModal = ({ table, onClose, initialMenu, allTables: passedTables, floo
       }
     }
     msg += `\n*Visit Again!* - ${(user?.hotel_name || 'BestBill').toUpperCase()}\n`;
-    
+
     const cleanPhone = customerPhone.replace(/\D/g, '');
     const finalPhone = cleanPhone.length === 10 ? `91${cleanPhone}` : cleanPhone;
     window.open(`https://wa.me/${finalPhone}?text=${encodeURIComponent(msg)}`, '_blank');
@@ -931,10 +964,10 @@ const OrderModal = ({ table, onClose, initialMenu, allTables: passedTables, floo
         <div className="order-modal-header" style={{ padding: '24px 32px', borderBottom: '1px solid var(--border-rgba-05)', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: '24px' }}>
             <div style={{ minWidth: '64px', padding: '0 12px', height: '64px', backgroundColor: table.active_order_id ? '#f43f5e' : '#10b981', borderRadius: '20px', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#ffffff', fontWeight: 900, fontSize: String(table.table_number || '').length > 6 ? '16px' : '28px', whiteSpace: 'nowrap', flexShrink: 0 }}>
-              {String(table.table_number || '').toLowerCase().includes('parcel') 
-                ? 'PC' 
-                : String(table.table_number || '').toLowerCase().includes('token') 
-                  ? 'TC' 
+              {String(table.table_number || '').toLowerCase().includes('parcel')
+                ? 'PC'
+                : String(table.table_number || '').toLowerCase().includes('token')
+                  ? 'TC'
                   : String(table.table_number || '').toLowerCase().includes('online')
                     ? 'ONLINE'
                     : table.table_number
@@ -942,25 +975,25 @@ const OrderModal = ({ table, onClose, initialMenu, allTables: passedTables, floo
             </div>
             <div>
               <h2 style={{ fontSize: '24px', fontWeight: 900, color: 'var(--text-primary)', margin: 0 }}>
-                {String(table.table_number || '').toLowerCase().includes('parcel') 
-                  ? 'Parcel Counter Summary' 
-                  : String(table.table_number || '').toLowerCase().includes('token') 
-                    ? 'Token Counter Summary' 
+                {String(table.table_number || '').toLowerCase().includes('parcel')
+                  ? 'Parcel Counter Summary'
+                  : String(table.table_number || '').toLowerCase().includes('token')
+                    ? 'Token Counter Summary'
                     : String(table.table_number || '').toLowerCase().includes('online')
                       ? (selectedDeliveryPartner ? `${selectedDeliveryPartner.toUpperCase()} Order` : 'Online Order Summary')
                       : `Table ${table.table_number} Summary`
                 }
               </h2>
               <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                 <span style={{ fontSize: '12px', fontWeight: 800, color: 'var(--text-muted)', textTransform: 'uppercase' }}>BestBill POS</span>
-                 {user?.multipleMenuEnabled && (
-                   <span style={{ fontSize: '11px', fontWeight: 800, color: '#38bdf8', backgroundColor: 'rgba(56, 189, 248, 0.1)', padding: '2px 8px', borderRadius: '6px' }}>
-                     {table.floor ? `${table.floor} • ` : ''}Menu {targetMenuNumber}
-                   </span>
-                 )}
-                 {table.active_order_id && !showBill && (
-                    <button onClick={() => setSwapModalOpen(true)} style={{ backgroundColor: 'rgba(14, 165, 233, 0.1)', border: '1px solid #0ea5e9', color: '#0ea5e9', padding: '2px 8px', borderRadius: '6px', fontSize: '10px', fontWeight: 900, cursor: 'pointer' }}>SWAP TABLE</button>
-                 )}
+                <span style={{ fontSize: '12px', fontWeight: 800, color: 'var(--text-muted)', textTransform: 'uppercase' }}>BestBill POS</span>
+                {user?.multipleMenuEnabled && (
+                  <span style={{ fontSize: '11px', fontWeight: 800, color: '#38bdf8', backgroundColor: 'rgba(56, 189, 248, 0.1)', padding: '2px 8px', borderRadius: '6px' }}>
+                    {table.floor ? `${table.floor} • ` : ''}Menu {targetMenuNumber}
+                  </span>
+                )}
+                {table.active_order_id && !showBill && (
+                  <button onClick={() => setSwapModalOpen(true)} style={{ backgroundColor: 'rgba(14, 165, 233, 0.1)', border: '1px solid #0ea5e9', color: '#0ea5e9', padding: '2px 8px', borderRadius: '6px', fontSize: '10px', fontWeight: 900, cursor: 'pointer' }}>SWAP TABLE</button>
+                )}
               </div>
             </div>
           </div>
@@ -1042,17 +1075,17 @@ const OrderModal = ({ table, onClose, initialMenu, allTables: passedTables, floo
                 <div style={{ position: 'absolute', left: '16px', top: '50%', transform: 'translateY(-50%)', color: 'var(--text-muted)' }}>
                   <Search size={18} />
                 </div>
-                <input 
-                   ref={searchInputRef}
-                   type="text" 
-                   placeholder="Search Menu..."
-                   value={searchQuery}
-                   onChange={handleSearchChange}
-                   onKeyDown={handleSearchKeyDown}
-                   style={{width: '100%', padding: '14px 44px 14px 48px', borderRadius: '16px', backgroundColor: 'var(--bg-card)', border: '1px solid var(--bg-border)', color: 'var(--text-primary)', fontWeight: 700, outline: 'none', fontSize: '16px' }}
+                <input
+                  ref={searchInputRef}
+                  type="text"
+                  placeholder="Search Menu..."
+                  value={searchQuery}
+                  onChange={handleSearchChange}
+                  onKeyDown={handleSearchKeyDown}
+                  style={{ width: '100%', padding: '14px 44px 14px 48px', borderRadius: '16px', backgroundColor: 'var(--bg-card)', border: '1px solid var(--bg-border)', color: 'var(--text-primary)', fontWeight: 700, outline: 'none', fontSize: '16px' }}
                 />
                 {searchQuery && (
-                  <button 
+                  <button
                     onClick={() => { setSearchQuery(''); setSuggestions([]); setSelectedSuggestionIndex(0); }}
                     style={{ position: 'absolute', right: '16px', top: '50%', transform: 'translateY(-50%)', background: 'none', border: 'none', color: 'var(--text-muted)', cursor: 'pointer', padding: 0, display: 'flex', alignItems: 'center' }}
                   >
@@ -1064,28 +1097,28 @@ const OrderModal = ({ table, onClose, initialMenu, allTables: passedTables, floo
                     {suggestions.map((s, idx) => {
                       const isSelected = idx === selectedSuggestionIndex;
                       return (
-                        <div 
-                          key={s.id} 
+                        <div
+                          key={s.id}
                           ref={el => suggestionRefs.current[idx] = el}
                           onMouseEnter={() => setSelectedSuggestionIndex(idx)}
-                          onClick={() => { 
-                            addToOrder(s); 
-                            setSearchQuery(''); 
-                            setSuggestions([]); 
-                            setSelectedSuggestionIndex(0); 
+                          onClick={() => {
+                            addToOrder(s);
+                            setSearchQuery('');
+                            setSuggestions([]);
+                            setSelectedSuggestionIndex(0);
                             setTimeout(() => {
                               if (searchInputRef.current) searchInputRef.current.focus();
                             }, 10);
-                          }} 
+                          }}
                           style={{
-                            padding: '12px 18px', 
-                            cursor: 'pointer', 
-                            borderBottom: '1px solid var(--bg-border)', 
-                            color: isSelected ? '#ffffff' : 'var(--text-primary)', 
-                            fontWeight: 800, 
-                            display: 'flex', 
-                            justifyContent: 'space-between', 
-                            alignItems: 'center', 
+                            padding: '12px 18px',
+                            cursor: 'pointer',
+                            borderBottom: '1px solid var(--bg-border)',
+                            color: isSelected ? '#ffffff' : 'var(--text-primary)',
+                            fontWeight: 800,
+                            display: 'flex',
+                            justifyContent: 'space-between',
+                            alignItems: 'center',
                             transition: 'all 0.15s ease',
                             backgroundColor: isSelected ? '#0ea5e9' : 'transparent',
                             borderLeft: isSelected ? '5px solid #38bdf8' : '5px solid transparent'
@@ -1136,15 +1169,15 @@ const OrderModal = ({ table, onClose, initialMenu, allTables: passedTables, floo
                 )}
               </div>
             </div>
-            
+
             <div style={{ flex: 1, padding: '18px 24px', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '8px', alignContent: 'start' }}>
               {items.map(item => (
-                <div key={item.id} onClick={() => addToOrder(item)} style={{ 
-                  backgroundColor: 'var(--bg-base)', 
-                  border: '1px solid var(--bg-border)', 
-                  padding: '12px 18px', 
-                  borderRadius: '16px', 
-                  cursor: 'pointer', 
+                <div key={item.id} onClick={() => addToOrder(item)} style={{
+                  backgroundColor: 'var(--bg-base)',
+                  border: '1px solid var(--bg-border)',
+                  padding: '12px 18px',
+                  borderRadius: '16px',
+                  cursor: 'pointer',
                   display: 'flex',
                   alignItems: 'center',
                   justifyContent: 'space-between',
@@ -1152,16 +1185,16 @@ const OrderModal = ({ table, onClose, initialMenu, allTables: passedTables, floo
                   transition: 'all 0.2s cubic-bezier(0.4, 0, 0.2, 1)',
                   position: 'relative'
                 }}
-                onMouseEnter={(e) => {
-                  e.currentTarget.style.backgroundColor = 'var(--bg-card)';
-                  e.currentTarget.style.borderColor = '#0ea5e9';
-                  e.currentTarget.style.transform = 'translateX(4px)';
-                }}
-                onMouseLeave={(e) => {
-                  e.currentTarget.style.backgroundColor = 'var(--bg-base)';
-                  e.currentTarget.style.borderColor = 'var(--bg-border)';
-                  e.currentTarget.style.transform = 'translateX(0)';
-                }}>
+                  onMouseEnter={(e) => {
+                    e.currentTarget.style.backgroundColor = 'var(--bg-card)';
+                    e.currentTarget.style.borderColor = '#0ea5e9';
+                    e.currentTarget.style.transform = 'translateX(4px)';
+                  }}
+                  onMouseLeave={(e) => {
+                    e.currentTarget.style.backgroundColor = 'var(--bg-base)';
+                    e.currentTarget.style.borderColor = 'var(--bg-border)';
+                    e.currentTarget.style.transform = 'translateX(0)';
+                  }}>
                   <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
                     <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
                       <div style={{ display: 'flex', alignItems: 'center', gap: '12px', flexWrap: 'wrap' }}>
@@ -1172,20 +1205,20 @@ const OrderModal = ({ table, onClose, initialMenu, allTables: passedTables, floo
                         >
                           <Pin size={16} fill={item.is_pinned ? '#f59e0b' : 'none'} />
                         </button>
-                        <span style={{fontSize: '16px', fontWeight: 900, color: 'var(--text-primary)', textTransform: 'uppercase' }}>
-                           {item.item_number ? `${item.item_number} - ` : ''}{isMenuMarathi ? (item.marathi_name || item.name) : item.name}
+                        <span style={{ fontSize: '16px', fontWeight: 900, color: 'var(--text-primary)', textTransform: 'uppercase' }}>
+                          {item.item_number ? `${item.item_number} - ` : ''}{isMenuMarathi ? (item.marathi_name || item.name) : item.name}
                         </span>
                         {user?.app_language === 'hinglish' && item.marathi_name && (
-                           <span style={{ fontSize: '14px', color: 'var(--text-muted)', fontWeight: 800 }}>{item.marathi_name}</span>
+                          <span style={{ fontSize: '14px', color: 'var(--text-muted)', fontWeight: 800 }}>{item.marathi_name}</span>
                         )}
                         <span style={{ fontSize: '10px', color: 'var(--text-muted)', fontWeight: 800, backgroundColor: 'rgba(100, 116, 139, 0.1)', padding: '2px 8px', borderRadius: '6px' }}>
-                           {isMenuMarathi ? translateCategory(item.category_name) : item.category_name?.toUpperCase()}
+                          {isMenuMarathi ? translateCategory(item.category_name) : item.category_name?.toUpperCase()}
                         </span>
                       </div>
                       <p style={{ fontSize: '12px', color: 'var(--text-muted)', margin: 0 }}>{item.description || 'Standard culinary selection'}</p>
                     </div>
                   </div>
-                  
+
                   <div style={{ display: 'flex', alignItems: 'center', gap: '24px' }}>
                     <span style={{ color: '#10b981', fontSize: '18px', fontWeight: 900 }}>₹{item.price}</span>
                     <div style={{ width: '36px', height: '36px', borderRadius: '12px', backgroundColor: 'rgba(14, 165, 233, 0.1)', border: '1px solid #0ea5e9', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#0ea5e9' }}>
@@ -1234,31 +1267,56 @@ const OrderModal = ({ table, onClose, initialMenu, allTables: passedTables, floo
 
           {/* Cart */}
           <div className="order-modal-cart" style={{ width: '420px', backgroundColor: 'var(--bg-base)', display: 'flex', flexDirection: 'column', height: '100%' }}>
-             <div style={{ padding: '16px 20px', borderBottom: '1px solid var(--bg-border)', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '12px' }}>
-               <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-                 <Receipt size={18} color="#0ea5e9" />
-                 <h3 style={{fontSize: '16px', fontWeight: 900, color: 'var(--text-primary)', margin: 0 }}>
-                   {t('active_selection', 'Active Selection')} ({orderItems.length})
-                 </h3>
-               </div>
-               <button
-                 onClick={addManualItem}
-                 style={{
-                   backgroundColor: 'rgba(16, 185, 129, 0.15)',
-                   border: '1px solid #10b981',
-                   color: '#10b981',
-                   padding: '6px 12px',
-                   borderRadius: '10px',
-                   fontSize: '12px',
-                   fontWeight: 800,
-                   cursor: 'pointer',
-                   display: 'flex',
-                   alignItems: 'center',
-                   gap: '4px'
-                 }}
-               >
-                 <Plus size={14} /> Add Manual Item
-               </button>
+            <div style={{ padding: '16px 20px', borderBottom: '1px solid var(--bg-border)', display: 'flex', flexDirection: 'column', gap: '10px' }}>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '12px' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                  <Receipt size={18} color="#0ea5e9" />
+                  <h3 style={{ fontSize: '16px', fontWeight: 900, color: 'var(--text-primary)', margin: 0 }}>
+                    {t('active_selection', 'Active Selection')} ({orderItems.length})
+                  </h3>
+                </div>
+                <button
+                  onClick={addManualItem}
+                  style={{
+                    backgroundColor: 'rgba(16, 185, 129, 0.15)',
+                    border: '1px solid #10b981',
+                    color: '#10b981',
+                    padding: '6px 12px',
+                    borderRadius: '10px',
+                    fontSize: '12px',
+                    fontWeight: 800,
+                    cursor: 'pointer',
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: '4px'
+                  }}
+                >
+                  <Plus size={14} /> Add Manual Item
+                </button>
+              </div>
+              {cancelledItems.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setShowCancelledItemsModal(true)}
+                  style={{
+                    alignSelf: 'flex-start',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '6px',
+                    padding: '5px 10px',
+                    borderRadius: '8px',
+                    backgroundColor: 'rgba(239, 68, 68, 0.12)',
+                    border: '1px solid rgba(239, 68, 68, 0.35)',
+                    color: '#ef4444',
+                    fontSize: '11px',
+                    fontWeight: 800,
+                    cursor: 'pointer'
+                  }}
+                >
+                  <Ban size={12} />
+                  Cancelled Items ({cancelledItems.length})
+                </button>
+              )}
             </div>
             <div style={{ flex: 1, overflowY: 'auto', padding: '12px 16px', display: 'flex', flexDirection: 'column', gap: '8px', minHeight: 0 }}>
               {(() => {
@@ -1267,339 +1325,339 @@ const OrderModal = ({ table, onClose, initialMenu, allTables: passedTables, floo
                 return orderItems.map((item, idx) => {
                   const itemIdStr = String(item.id !== undefined && item.id !== null ? item.id : (item.menu_item_id || ''));
                   return (
-                  <div key={item.id || item.tempId || item.menu_item_id} style={{ display: 'flex', flexDirection: 'column', padding: '10px 14px', backgroundColor: 'var(--bg-card)', borderRadius: '12px', gap: '6px' }}>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
-                      {hasDiscountValue && (
-                        <input 
-                          type="checkbox"
-                          checked={!uncheckedDiscountItemIds.has(itemIdStr)}
-                          onChange={(e) => {
-                            const checked = e.target.checked;
-                            setUncheckedDiscountItemIds(prev => {
-                              const next = new Set(prev);
-                              if (checked) {
-                                next.delete(itemIdStr);
-                              } else {
-                                next.add(itemIdStr);
-                              }
-                              return next;
-                            });
-                          }}
-                          style={{ cursor: 'pointer', width: '16px', height: '16px', accentColor: '#0ea5e9', flexShrink: 0 }}
-                          title={!uncheckedDiscountItemIds.has(itemIdStr) ? "Discount applied to this item" : "Discount excluded from this item"}
-                        />
-                      )}
-
-                      <div style={{ flex: 1, minWidth: 0, paddingRight: '8px' }}>
-                        {item.is_manual ? (
-                          <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
-                            <input
-                              type="text"
-                              value={item.name}
-                              onChange={(e) => {
-                                const newName = e.target.value;
-                                setOrderItems(prev => prev.map(i => i.id === item.id ? { ...i, name: newName } : i));
-                              }}
-                              onBlur={(e) => handleUpdateCustomItem(item.id, e.target.value, item.price)}
-                              placeholder="Item Name (e.g. Chips)"
-                              style={{ width: '100%', backgroundColor: 'var(--bg-base)', border: '1px solid #0ea5e9', color: 'var(--text-primary)', borderRadius: '6px', padding: '3px 6px', fontSize: '13px', fontWeight: 800, outline: 'none', textTransform: 'uppercase' }}
-                            />
-                            <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
-                              <span style={{ color: '#10b981', fontSize: '12px', fontWeight: 800 }}>₹</span>
-                              <input
-                                type="number"
-                                step="1"
-                                value={item.price === 0 || item.price === '0' || item.price === '' ? '' : item.price}
-                                onChange={(e) => {
-                                  const val = e.target.value;
-                                  const newPrice = val === '' ? '' : (parseFloat(val) || 0);
-                                  setOrderItems(prev => prev.map(i => i.id === item.id ? { ...i, price: newPrice } : i));
-                                }}
-                                onBlur={(e) => handleUpdateCustomItem(item.id, item.name, parseFloat(e.target.value) || 0)}
-                                placeholder="0"
-                                style={{ width: '70px', backgroundColor: 'var(--bg-base)', border: '1px solid #10b981', color: '#10b981', borderRadius: '6px', padding: '2px 6px', fontSize: '12px', fontWeight: 800, outline: 'none' }}
-                              />
-                              <span style={{ fontSize: '10px', color: 'var(--text-muted)' }}>(Manual Item)</span>
-                            </div>
-                          </div>
-                        ) : (
-                          <>
-                            <div style={{color: 'var(--text-primary)', fontWeight: 800, fontSize: '13px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', textTransform: 'uppercase' }}>
-                              {item.item_number ? `${item.item_number} - ` : ''}{getLocalizedItemName(item, resolvedMenuLang, allItems)}
-                              {item.notes && String(item.notes).trim() ? <span style={{ color: '#f59e0b', fontWeight: 700, marginLeft: '6px' }}>({String(item.notes).trim()})</span> : null}
-                            </div>
-                            {user?.app_language === 'hinglish' && item.marathi_name && (
-                                <div style={{color: 'var(--text-muted)', fontWeight: 700, fontSize: '11px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', marginTop: '2px' }}>
-                                   {item.marathi_name}
-                                </div>
-                            )}
-                            {editingPriceId === item.id ? (
-                              <div
-                                onClick={e => e.stopPropagation()}
-                                style={{ display: 'flex', alignItems: 'center', gap: '6px', marginTop: '2px' }}
-                              >
-                                 <span style={{ color: '#10b981', fontSize: '12px' }}>₹</span>
-                                 <input 
-                                   type="number" 
-                                   autoFocus
-                                   value={editPriceValue} 
-                                   onChange={e => setEditPriceValue(e.target.value)}
-                                   onFocus={e => e.target.select()}
-                                   onBlur={() => savePriceChange(item.id, item.menu_item_id)}
-                                   onKeyDown={e => {
-                                     if (e.key === 'Enter') {
-                                       e.preventDefault();
-                                       e.stopPropagation();
-                                       savePriceChange(item.id, item.menu_item_id);
-                                     } else if (e.key === 'Escape') {
-                                       e.preventDefault();
-                                       setEditingPriceId(null);
-                                     }
-                                   }}
-                                   style={{ width: '70px', backgroundColor: 'var(--bg-base)', border: '1px solid #10b981', color: '#10b981', borderRadius: '4px', padding: '2px 4px', fontSize: '12px', outline: 'none', fontWeight: 800 }}
-                                 />
-                                 <span style={{ color: 'var(--text-muted)', fontSize: '10px' }}>/ unit</span>
-                              </div>
-                            ) : (
-                              <div 
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  setEditingPriceId(item.id);
-                                  setEditPriceValue(String(Number(item.price || 0)));
-                                }}
-                                style={{ color: '#10b981', fontSize: '12px', cursor: 'pointer', display: 'inline-block', borderBottom: '1px dashed rgba(16,185,129,0.4)', paddingBottom: '1px', marginTop: '2px' }}
-                                title="Edit Unit Price (Updates Master Menu)"
-                              >
-                                 ₹{Math.round(item.price * item.quantity)} {item.quantity > 1 && <span style={{ color: 'var(--text-muted)', fontSize: '10px', marginLeft: '4px' }}>(₹{Math.round(item.price)} each)</span>}
-                              </div>
-                            )}
-                          </>
+                    <div key={item.id || item.tempId || item.menu_item_id} style={{ display: 'flex', flexDirection: 'column', padding: '10px 14px', backgroundColor: 'var(--bg-card)', borderRadius: '12px', gap: '6px' }}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
+                        {hasDiscountValue && (
+                          <input
+                            type="checkbox"
+                            checked={!uncheckedDiscountItemIds.has(itemIdStr)}
+                            onChange={(e) => {
+                              const checked = e.target.checked;
+                              setUncheckedDiscountItemIds(prev => {
+                                const next = new Set(prev);
+                                if (checked) {
+                                  next.delete(itemIdStr);
+                                } else {
+                                  next.add(itemIdStr);
+                                }
+                                return next;
+                              });
+                            }}
+                            style={{ cursor: 'pointer', width: '16px', height: '16px', accentColor: '#0ea5e9', flexShrink: 0 }}
+                            title={!uncheckedDiscountItemIds.has(itemIdStr) ? "Discount applied to this item" : "Discount excluded from this item"}
+                          />
                         )}
-                      </div>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                        <button 
-                          onClick={() => updateQuantity(item.id, -1)} 
-                          disabled={!item.id}
-                          style={{cursor: !item.id ? 'not-allowed' : 'pointer', opacity: !item.id ? 0.3 : 1, border: 'none', width: '26px', height: '26px', borderRadius: '50%', backgroundColor: 'var(--bg-border)', color: 'var(--text-primary)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
-                        >
-                          <Minus size={12} />
-                        </button>
-                        <span style={{color: 'var(--text-primary)', fontWeight: 900, fontSize: '13px', minWidth: '16px', textAlign: 'center' }}>{item.quantity}</span>
-                        <button 
-                          onClick={() => updateQuantity(item.id, 1)} 
-                          disabled={!item.id}
-                          style={{cursor: !item.id ? 'not-allowed' : 'pointer', opacity: !item.id ? 0.3 : 1, border: 'none', width: '26px', height: '26px', borderRadius: '50%', backgroundColor: 'var(--bg-border)', color: 'var(--text-primary)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
-                        >
-                          <Plus size={12} />
-                        </button>
-                      </div>
-                    </div>
 
-                    {/* Item Notes Row */}
-                    {editingNoteItemId === (item.id || item.tempId || item.menu_item_id) ? (
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '6px', paddingTop: '4px', borderTop: '1px dashed var(--bg-border)' }}>
-                        <input
-                          type="text"
-                          autoFocus
-                          value={itemNoteInput}
-                          placeholder="Note: e.g. Less spicy, No onion..."
-                          onChange={e => setItemNoteInput(e.target.value)}
-                          onBlur={() => handleSaveItemNote(item.id || item.menu_item_id, itemNoteInput)}
-                          onKeyDown={e => {
-                            if (e.key === 'Enter') handleSaveItemNote(item.id || item.menu_item_id, itemNoteInput);
-                            if (e.key === 'Escape') setEditingNoteItemId(null);
-                          }}
-                          style={{
-                            flex: 1,
-                            backgroundColor: 'var(--bg-base)',
-                            border: '1.5px solid #f59e0b',
-                            color: 'var(--text-primary)',
-                            borderRadius: '6px',
-                            padding: '3px 8px',
-                            fontSize: '11px',
-                            fontWeight: 600,
-                            outline: 'none'
-                          }}
-                        />
-                        <button
-                          type="button"
-                          onClick={() => handleSaveItemNote(item.id || item.menu_item_id, itemNoteInput)}
-                          style={{
-                            backgroundColor: '#f59e0b',
-                            border: 'none',
-                            color: '#ffffff',
-                            borderRadius: '6px',
-                            padding: '3px 8px',
-                            fontSize: '11px',
-                            fontWeight: 800,
-                            cursor: 'pointer'
-                          }}
-                        >
-                          Save
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setEditingNoteItemId(null)}
-                          style={{
-                            backgroundColor: 'transparent',
-                            border: 'none',
-                            color: 'var(--text-muted)',
-                            cursor: 'pointer',
-                            padding: '2px 4px',
-                            fontSize: '11px'
-                          }}
-                        >
-                          ✕
-                        </button>
+                        <div style={{ flex: 1, minWidth: 0, paddingRight: '8px' }}>
+                          {item.is_manual ? (
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
+                              <input
+                                type="text"
+                                value={item.name}
+                                onChange={(e) => {
+                                  const newName = e.target.value;
+                                  setOrderItems(prev => prev.map(i => i.id === item.id ? { ...i, name: newName } : i));
+                                }}
+                                onBlur={(e) => handleUpdateCustomItem(item.id, e.target.value, item.price)}
+                                placeholder="Item Name (e.g. Chips)"
+                                style={{ width: '100%', backgroundColor: 'var(--bg-base)', border: '1px solid #0ea5e9', color: 'var(--text-primary)', borderRadius: '6px', padding: '3px 6px', fontSize: '13px', fontWeight: 800, outline: 'none', textTransform: 'uppercase' }}
+                              />
+                              <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
+                                <span style={{ color: '#10b981', fontSize: '12px', fontWeight: 800 }}>₹</span>
+                                <input
+                                  type="number"
+                                  step="1"
+                                  value={item.price === 0 || item.price === '0' || item.price === '' ? '' : item.price}
+                                  onChange={(e) => {
+                                    const val = e.target.value;
+                                    const newPrice = val === '' ? '' : (parseFloat(val) || 0);
+                                    setOrderItems(prev => prev.map(i => i.id === item.id ? { ...i, price: newPrice } : i));
+                                  }}
+                                  onBlur={(e) => handleUpdateCustomItem(item.id, item.name, parseFloat(e.target.value) || 0)}
+                                  placeholder="0"
+                                  style={{ width: '70px', backgroundColor: 'var(--bg-base)', border: '1px solid #10b981', color: '#10b981', borderRadius: '6px', padding: '2px 6px', fontSize: '12px', fontWeight: 800, outline: 'none' }}
+                                />
+                                <span style={{ fontSize: '10px', color: 'var(--text-muted)' }}>(Manual Item)</span>
+                              </div>
+                            </div>
+                          ) : (
+                            <>
+                              <div style={{ color: 'var(--text-primary)', fontWeight: 800, fontSize: '13px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', textTransform: 'uppercase' }}>
+                                {item.item_number ? `${item.item_number} - ` : ''}{getLocalizedItemName(item, resolvedMenuLang, allItems)}
+                                {item.notes && String(item.notes).trim() ? <span style={{ color: '#f59e0b', fontWeight: 700, marginLeft: '6px' }}>({String(item.notes).trim()})</span> : null}
+                              </div>
+                              {user?.app_language === 'hinglish' && item.marathi_name && (
+                                <div style={{ color: 'var(--text-muted)', fontWeight: 700, fontSize: '11px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', marginTop: '2px' }}>
+                                  {item.marathi_name}
+                                </div>
+                              )}
+                              {editingPriceId === item.id ? (
+                                <div
+                                  onClick={e => e.stopPropagation()}
+                                  style={{ display: 'flex', alignItems: 'center', gap: '6px', marginTop: '2px' }}
+                                >
+                                  <span style={{ color: '#10b981', fontSize: '12px' }}>₹</span>
+                                  <input
+                                    type="number"
+                                    autoFocus
+                                    value={editPriceValue}
+                                    onChange={e => setEditPriceValue(e.target.value)}
+                                    onFocus={e => e.target.select()}
+                                    onBlur={() => savePriceChange(item.id, item.menu_item_id)}
+                                    onKeyDown={e => {
+                                      if (e.key === 'Enter') {
+                                        e.preventDefault();
+                                        e.stopPropagation();
+                                        savePriceChange(item.id, item.menu_item_id);
+                                      } else if (e.key === 'Escape') {
+                                        e.preventDefault();
+                                        setEditingPriceId(null);
+                                      }
+                                    }}
+                                    style={{ width: '70px', backgroundColor: 'var(--bg-base)', border: '1px solid #10b981', color: '#10b981', borderRadius: '4px', padding: '2px 4px', fontSize: '12px', outline: 'none', fontWeight: 800 }}
+                                  />
+                                  <span style={{ color: 'var(--text-muted)', fontSize: '10px' }}>/ unit</span>
+                                </div>
+                              ) : (
+                                <div
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    setEditingPriceId(item.id);
+                                    setEditPriceValue(String(Number(item.price || 0)));
+                                  }}
+                                  style={{ color: '#10b981', fontSize: '12px', cursor: 'pointer', display: 'inline-block', borderBottom: '1px dashed rgba(16,185,129,0.4)', paddingBottom: '1px', marginTop: '2px' }}
+                                  title="Edit Unit Price (Updates Master Menu)"
+                                >
+                                  ₹{Math.round(item.price * item.quantity)} {item.quantity > 1 && <span style={{ color: 'var(--text-muted)', fontSize: '10px', marginLeft: '4px' }}>(₹{Math.round(item.price)} each)</span>}
+                                </div>
+                              )}
+                            </>
+                          )}
+                        </div>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                          <button
+                            onClick={() => updateQuantity(item.id, -1)}
+                            disabled={!item.id}
+                            style={{ cursor: !item.id ? 'not-allowed' : 'pointer', opacity: !item.id ? 0.3 : 1, border: 'none', width: '26px', height: '26px', borderRadius: '50%', backgroundColor: 'var(--bg-border)', color: 'var(--text-primary)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
+                          >
+                            <Minus size={12} />
+                          </button>
+                          <span style={{ color: 'var(--text-primary)', fontWeight: 900, fontSize: '13px', minWidth: '16px', textAlign: 'center' }}>{item.quantity}</span>
+                          <button
+                            onClick={() => updateQuantity(item.id, 1)}
+                            disabled={!item.id}
+                            style={{ cursor: !item.id ? 'not-allowed' : 'pointer', opacity: !item.id ? 0.3 : 1, border: 'none', width: '26px', height: '26px', borderRadius: '50%', backgroundColor: 'var(--bg-border)', color: 'var(--text-primary)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
+                          >
+                            <Plus size={12} />
+                          </button>
+                        </div>
                       </div>
-                    ) : (
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                        {item.notes && String(item.notes).trim() ? (
-                          <div
-                            onClick={() => {
-                              setEditingNoteItemId(item.id || item.tempId || item.menu_item_id);
-                              setItemNoteInput(item.notes || '');
+
+                      {/* Item Notes Row */}
+                      {editingNoteItemId === (item.id || item.tempId || item.menu_item_id) ? (
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '6px', paddingTop: '4px', borderTop: '1px dashed var(--bg-border)' }}>
+                          <input
+                            type="text"
+                            autoFocus
+                            value={itemNoteInput}
+                            placeholder="Note: e.g. Less spicy, No onion..."
+                            onChange={e => setItemNoteInput(e.target.value)}
+                            onBlur={() => handleSaveItemNote(item.id || item.menu_item_id, itemNoteInput)}
+                            onKeyDown={e => {
+                              if (e.key === 'Enter') handleSaveItemNote(item.id || item.menu_item_id, itemNoteInput);
+                              if (e.key === 'Escape') setEditingNoteItemId(null);
                             }}
                             style={{
-                              display: 'inline-flex',
-                              alignItems: 'center',
-                              gap: '4px',
-                              backgroundColor: 'rgba(245, 158, 11, 0.12)',
-                              border: '1px solid rgba(245, 158, 11, 0.3)',
-                              color: '#f59e0b',
-                              fontSize: '11px',
-                              fontWeight: 700,
-                              padding: '2px 8px',
+                              flex: 1,
+                              backgroundColor: 'var(--bg-base)',
+                              border: '1.5px solid #f59e0b',
+                              color: 'var(--text-primary)',
                               borderRadius: '6px',
-                              cursor: 'pointer'
+                              padding: '3px 8px',
+                              fontSize: '11px',
+                              fontWeight: 600,
+                              outline: 'none'
                             }}
-                            title="Click to edit item note"
-                          >
-                            <FileText size={11} />
-                            <span>{item.notes}</span>
-                          </div>
-                        ) : (
+                          />
                           <button
                             type="button"
-                            onClick={() => {
-                              setEditingNoteItemId(item.id || item.tempId || item.menu_item_id);
-                              setItemNoteInput('');
-                            }}
+                            onClick={() => handleSaveItemNote(item.id || item.menu_item_id, itemNoteInput)}
                             style={{
-                              background: 'none',
+                              backgroundColor: '#f59e0b',
+                              border: 'none',
+                              color: '#ffffff',
+                              borderRadius: '6px',
+                              padding: '3px 8px',
+                              fontSize: '11px',
+                              fontWeight: 800,
+                              cursor: 'pointer'
+                            }}
+                          >
+                            Save
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setEditingNoteItemId(null)}
+                            style={{
+                              backgroundColor: 'transparent',
                               border: 'none',
                               color: 'var(--text-muted)',
                               cursor: 'pointer',
-                              padding: '1px 4px',
-                              display: 'inline-flex',
-                              alignItems: 'center',
-                              gap: '3px',
-                              fontSize: '10px',
-                              opacity: 0.6,
-                              borderRadius: '4px',
-                              transition: 'opacity 0.15s'
+                              padding: '2px 4px',
+                              fontSize: '11px'
                             }}
-                            onMouseEnter={e => e.currentTarget.style.opacity = '1'}
-                            onMouseLeave={e => e.currentTarget.style.opacity = '0.6'}
-                            title="Add note for this item (e.g. Less spicy)"
                           >
-                            <FileText size={11} />
-                            <span>+ Note</span>
+                            ✕
                           </button>
-                        )}
-                      </div>
-                    )}
-                  </div>
-                );
-              });
+                        </div>
+                      ) : (
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                          {item.notes && String(item.notes).trim() ? (
+                            <div
+                              onClick={() => {
+                                setEditingNoteItemId(item.id || item.tempId || item.menu_item_id);
+                                setItemNoteInput(item.notes || '');
+                              }}
+                              style={{
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                gap: '4px',
+                                backgroundColor: 'rgba(245, 158, 11, 0.12)',
+                                border: '1px solid rgba(245, 158, 11, 0.3)',
+                                color: '#f59e0b',
+                                fontSize: '11px',
+                                fontWeight: 700,
+                                padding: '2px 8px',
+                                borderRadius: '6px',
+                                cursor: 'pointer'
+                              }}
+                              title="Click to edit item note"
+                            >
+                              <FileText size={11} />
+                              <span>{item.notes}</span>
+                            </div>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setEditingNoteItemId(item.id || item.tempId || item.menu_item_id);
+                                setItemNoteInput('');
+                              }}
+                              style={{
+                                background: 'none',
+                                border: 'none',
+                                color: 'var(--text-muted)',
+                                cursor: 'pointer',
+                                padding: '1px 4px',
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                gap: '3px',
+                                fontSize: '10px',
+                                opacity: 0.6,
+                                borderRadius: '4px',
+                                transition: 'opacity 0.15s'
+                              }}
+                              onMouseEnter={e => e.currentTarget.style.opacity = '1'}
+                              onMouseLeave={e => e.currentTarget.style.opacity = '0.6'}
+                              title="Add note for this item (e.g. Less spicy)"
+                            >
+                              <FileText size={11} />
+                              <span>+ Note</span>
+                            </button>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  );
+                });
               })()}
             </div>
             <div style={{ padding: '12px 16px', backgroundColor: 'var(--bg-card)', borderTop: '1px solid var(--bg-border)' }}>
               <div style={{ marginBottom: '8px' }}>
-                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', color: 'var(--text-secondary)', fontSize: '10px', fontWeight: 900, marginBottom: '4px', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
-                   <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                     <span>{t('loyalty_discount', 'Loyalty Discount')}</span>
-                     <div style={{ display: 'inline-flex', borderRadius: '4px', overflow: 'hidden', border: '1px solid var(--bg-border)', backgroundColor: 'var(--bg-base)' }}>
-                       <button
-                         type="button"
-                         onClick={() => setDiscountType('percentage')}
-                         style={{
-                           padding: '1px 6px',
-                           fontSize: '10px',
-                           fontWeight: 900,
-                           border: 'none',
-                           cursor: 'pointer',
-                           backgroundColor: discountType === 'percentage' ? '#0ea5e9' : 'transparent',
-                           color: discountType === 'percentage' ? '#ffffff' : 'var(--text-muted)'
-                         }}
-                       >
-                         %
-                       </button>
-                       <button
-                         type="button"
-                         onClick={() => setDiscountType('amount')}
-                         style={{
-                           padding: '1px 6px',
-                           fontSize: '10px',
-                           fontWeight: 900,
-                           border: 'none',
-                           cursor: 'pointer',
-                           backgroundColor: discountType === 'amount' ? '#0ea5e9' : 'transparent',
-                           color: discountType === 'amount' ? '#ffffff' : 'var(--text-muted)'
-                         }}
-                       >
-                         ₹
-                       </button>
-                     </div>
-                   </div>
-                   <div style={{ display: 'flex', alignItems: 'center', gap: '2px' }}>
-                     {discountType === 'amount' && <span style={{ fontSize: '12px', fontWeight: 900, color: '#0ea5e9' }}>₹</span>}
-                     <input 
-                        type="number" 
-                        min="0"
-                        max={discountType === 'percentage' ? 100 : undefined}
-                        step="any"
-                        value={discount} 
-                        placeholder="0"
-                        onFocus={e => e.target.select()}
-                        onChange={e => {
-                          const val = e.target.value;
-                          if (val === '') {
-                            setDiscount('');
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', color: 'var(--text-secondary)', fontSize: '10px', fontWeight: 900, marginBottom: '4px', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                    <span>{t('loyalty_discount', 'Loyalty Discount')}</span>
+                    <div style={{ display: 'inline-flex', borderRadius: '4px', overflow: 'hidden', border: '1px solid var(--bg-border)', backgroundColor: 'var(--bg-base)' }}>
+                      <button
+                        type="button"
+                        onClick={() => setDiscountType('percentage')}
+                        style={{
+                          padding: '1px 6px',
+                          fontSize: '10px',
+                          fontWeight: 900,
+                          border: 'none',
+                          cursor: 'pointer',
+                          backgroundColor: discountType === 'percentage' ? '#0ea5e9' : 'transparent',
+                          color: discountType === 'percentage' ? '#ffffff' : 'var(--text-muted)'
+                        }}
+                      >
+                        %
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setDiscountType('amount')}
+                        style={{
+                          padding: '1px 6px',
+                          fontSize: '10px',
+                          fontWeight: 900,
+                          border: 'none',
+                          cursor: 'pointer',
+                          backgroundColor: discountType === 'amount' ? '#0ea5e9' : 'transparent',
+                          color: discountType === 'amount' ? '#ffffff' : 'var(--text-muted)'
+                        }}
+                      >
+                        ₹
+                      </button>
+                    </div>
+                  </div>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '2px' }}>
+                    {discountType === 'amount' && <span style={{ fontSize: '12px', fontWeight: 900, color: '#0ea5e9' }}>₹</span>}
+                    <input
+                      type="number"
+                      min="0"
+                      max={discountType === 'percentage' ? 100 : undefined}
+                      step="any"
+                      value={discount}
+                      placeholder="0"
+                      onFocus={e => e.target.select()}
+                      onChange={e => {
+                        const val = e.target.value;
+                        if (val === '') {
+                          setDiscount('');
+                        } else {
+                          if (discountType === 'percentage') {
+                            const num = Math.max(0, Math.min(100, Number(val)));
+                            setDiscount(isNaN(num) ? '' : String(num));
                           } else {
-                            if (discountType === 'percentage') {
-                              const num = Math.max(0, Math.min(100, Number(val)));
-                              setDiscount(isNaN(num) ? '' : String(num));
-                            } else {
-                              const num = Math.max(0, Number(val));
-                              setDiscount(isNaN(num) ? '' : String(num));
-                            }
+                            const num = Math.max(0, Number(val));
+                            setDiscount(isNaN(num) ? '' : String(num));
                           }
-                        }} 
-                        style={{ width: discountType === 'amount' ? '60px' : '45px', background: 'none', border: 'none', borderBottom: '2px solid #0ea5e9', color: 'var(--text-primary)', textAlign: 'center', fontWeight: 900, outline: 'none', fontSize: '12px' }} 
-                     />
-                     {discountType === 'percentage' && <span style={{ fontSize: '12px', fontWeight: 900, color: '#0ea5e9' }}>%</span>}
-                   </div>
-                 </div>
-                 <div style={{display: 'flex', justifyContent: 'space-between', alignItems: 'center', color: 'var(--text-primary)' }}>
-                   <span style={{ fontSize: '16px', fontWeight: 900 }}>{t('final_due', 'Final Due')}</span>
-                   <span style={{ color: '#10b981', fontSize: '18px', fontWeight: 1000 }}>₹{orderCalculations.grandTotal.toFixed(2)}</span>
-                 </div>
+                        }
+                      }}
+                      style={{ width: discountType === 'amount' ? '60px' : '45px', background: 'none', border: 'none', borderBottom: '2px solid #0ea5e9', color: 'var(--text-primary)', textAlign: 'center', fontWeight: 900, outline: 'none', fontSize: '12px' }}
+                    />
+                    {discountType === 'percentage' && <span style={{ fontSize: '12px', fontWeight: 900, color: '#0ea5e9' }}>%</span>}
+                  </div>
+                </div>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', color: 'var(--text-primary)' }}>
+                  <span style={{ fontSize: '16px', fontWeight: 900 }}>{t('final_due', 'Final Due')}</span>
+                  <span style={{ color: '#10b981', fontSize: '18px', fontWeight: 1000 }}>₹{orderCalculations.grandTotal.toFixed(2)}</span>
+                </div>
               </div>
               <div style={{ marginBottom: '10px' }}>
-                <input 
-                  type="text" 
-                  value={kitchenNotes} 
+                <input
+                  type="text"
+                  value={kitchenNotes}
                   onChange={e => setKitchenNotes(e.target.value)}
-                  placeholder={t('notes_placeholder', 'Add notes for kitchen (e.g. less spicy)...')} 
-                  style={{width: '100%', padding: '8px 12px', borderRadius: '8px', backgroundColor: 'var(--bg-border)', border: '1px solid #334155', color: 'var(--text-primary)', fontWeight: 600, outline: 'none', fontSize: '12px' }} 
+                  placeholder={t('notes_placeholder', 'Add notes for kitchen (e.g. less spicy)...')}
+                  style={{ width: '100%', padding: '8px 12px', borderRadius: '8px', backgroundColor: 'var(--bg-border)', border: '1px solid #334155', color: 'var(--text-primary)', fontWeight: 600, outline: 'none', fontSize: '12px' }}
                 />
               </div>
               {user?.role === 'waiter' && !Boolean(user?.can_settle_bill) ? (
                 <div style={{ display: 'grid', gridTemplateColumns: isCancelEnabled ? '1fr 1fr' : '1fr', gap: '8px' }}>
-                  <button 
-                    disabled={orderItems.length === 0} 
-                    onClick={sendToKitchen} 
+                  <button
+                    disabled={orderItems.length === 0}
+                    onClick={sendToKitchen}
                     style={{ padding: '10px 6px', borderRadius: '10px', backgroundColor: '#f59e0b', color: 'white', border: 'none', fontWeight: 900, fontSize: '11px', cursor: 'pointer', opacity: orderItems.length === 0 ? 0.3 : 1, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}
                   >
                     {t('send_to_kitchen', 'PRINT KOT')}
@@ -1649,90 +1707,90 @@ const OrderModal = ({ table, onClose, initialMenu, allTables: passedTables, floo
               )}
             </div>
             <div className="bill-body" style={{ flex: 1, minHeight: 0, display: 'flex', overflow: 'hidden', position: 'relative' }}>
-             <div 
-               ref={receiptScrollRef}
-               onScroll={checkReceiptScroll}
-               className="bill-preview-scroll"
-               style={{ flex: 1, height: '100%', minHeight: 0, padding: '28px 36px', borderRight: '1px solid var(--bg-border)', backgroundColor: billData.is_paid ? '#10b981' : 'var(--bg-card)', transition: 'all 0.6s', overflowY: 'auto', position: 'relative', WebkitOverflowScrolling: 'touch' }}
-             >
+              <div
+                ref={receiptScrollRef}
+                onScroll={checkReceiptScroll}
+                className="bill-preview-scroll"
+                style={{ flex: 1, height: '100%', minHeight: 0, padding: '28px 36px', borderRight: '1px solid var(--bg-border)', backgroundColor: billData.is_paid ? '#10b981' : 'var(--bg-card)', transition: 'all 0.6s', overflowY: 'auto', position: 'relative', WebkitOverflowScrolling: 'touch' }}
+              >
                 {isSuccess && (
-                   <div style={{ position: 'absolute', inset: 0, backgroundColor: '#10b981', zIndex: 100, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', animation: 'fadeIn 0.3s ease-out' }}>
-                      <div style={{width: '120px', height: '120px', borderRadius: '50%', backgroundColor: '#ffffff', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#10b981', marginBottom: '24px', boxShadow: '0 20px 40px rgba(0,0,0,0.1)', animation: 'scaleIn 0.5s cubic-bezier(0.34, 1.56, 0.64, 1)' }}>
-                         <CheckCircle size={80} strokeWidth={3} />
-                      </div>
-                      <h2 style={{fontSize: '32px', fontWeight: 1000, color: '#ffffff', margin: 0 }}>Transaction Complete</h2>
-                      <p style={{ fontSize: '16px', color: 'rgba(255,255,255,0.9)', marginTop: '8px', fontWeight: 800 }}>Redirecting...</p>
-                   </div>
+                  <div style={{ position: 'absolute', inset: 0, backgroundColor: '#10b981', zIndex: 100, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', animation: 'fadeIn 0.3s ease-out' }}>
+                    <div style={{ width: '120px', height: '120px', borderRadius: '50%', backgroundColor: '#ffffff', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#10b981', marginBottom: '24px', boxShadow: '0 20px 40px rgba(0,0,0,0.1)', animation: 'scaleIn 0.5s cubic-bezier(0.34, 1.56, 0.64, 1)' }}>
+                      <CheckCircle size={80} strokeWidth={3} />
+                    </div>
+                    <h2 style={{ fontSize: '32px', fontWeight: 1000, color: '#ffffff', margin: 0 }}>Transaction Complete</h2>
+                    <p style={{ fontSize: '16px', color: 'rgba(255,255,255,0.9)', marginTop: '8px', fontWeight: 800 }}>Redirecting...</p>
+                  </div>
                 )}
                 {!!billData.is_paid && !isSuccess && (
-                   <div style={{ position: 'absolute', top: '10%', left: '50%', transform: 'translateX(-50%)', zIndex: 10 }}>
-                      <div style={{backgroundColor: '#ffffff', padding: '24px', borderRadius: '50%', boxShadow: '0 20px 40px rgba(0,0,0,0.2)' }}>
-                         <CheckCircle size={100} color="#10b981" />
-                      </div>
-                   </div>
+                  <div style={{ position: 'absolute', top: '10%', left: '50%', transform: 'translateX(-50%)', zIndex: 10 }}>
+                    <div style={{ backgroundColor: '#ffffff', padding: '24px', borderRadius: '50%', boxShadow: '0 20px 40px rgba(0,0,0,0.2)' }}>
+                      <CheckCircle size={100} color="#10b981" />
+                    </div>
+                  </div>
                 )}
                 <div style={{ textAlign: 'center', marginBottom: '24px', opacity: billData.is_paid ? 0.3 : 1 }}>
-                   <h1 style={{ margin: 0, fontWeight: 950, fontSize: '28px', color: billData.is_paid ? '#ffffff' : 'var(--text-primary)' }}>{(billData.hotel_name || user?.hotel_name || 'BESTBILL').toUpperCase()}</h1>
-                   <div style={{ color: billData.is_paid ? 'rgba(255,255,255,0.8)' : 'var(--text-secondary)', fontWeight: 800, fontSize: '14px', marginTop: '4px' }}>{billData.hotel_location}</div>
+                  <h1 style={{ margin: 0, fontWeight: 950, fontSize: '28px', color: billData.is_paid ? '#ffffff' : 'var(--text-primary)' }}>{(billData.hotel_name || user?.hotel_name || 'BESTBILL').toUpperCase()}</h1>
+                  <div style={{ color: billData.is_paid ? 'rgba(255,255,255,0.8)' : 'var(--text-secondary)', fontWeight: 800, fontSize: '14px', marginTop: '4px' }}>{billData.hotel_location}</div>
                 </div>
-                
+
                 <div style={{ borderTop: billData.is_paid ? '2px dashed rgba(255,255,255,0.35)' : '2px dashed var(--bg-border)', borderBottom: billData.is_paid ? '2px dashed rgba(255,255,255,0.35)' : '2px dashed var(--bg-border)', padding: '16px 0', marginBottom: '24px' }}>
-                   <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '14px', fontWeight: 900, color: billData.is_paid ? '#ffffff' : 'var(--text-primary)' }}>
-                      <span>TABLE NO: {table.table_numberByFloor || table.table_number}</span>
-                      <span>BILL NO: #{billData.bill_number || billData.id}</span>
-                   </div>
-                   <div style={{ fontSize: '13px', color: billData.is_paid ? 'rgba(255,255,255,0.75)' : 'var(--text-muted)' }}>DATE: {formatDateTimeDDMMYYYY(new Date(), { includeSeconds: true, includeComma: false })}</div>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '14px', fontWeight: 900, color: billData.is_paid ? '#ffffff' : 'var(--text-primary)' }}>
+                    <span>TABLE NO: {table.table_numberByFloor || table.table_number}</span>
+                    <span>BILL NO: #{billData.bill_number || billData.id}</span>
+                  </div>
+                  <div style={{ fontSize: '13px', color: billData.is_paid ? 'rgba(255,255,255,0.75)' : 'var(--text-muted)' }}>DATE: {formatDateTimeDDMMYYYY(new Date(), { includeSeconds: true, includeComma: false })}</div>
                 </div>
 
                 <div style={{ marginBottom: '24px' }}>
-                   <div style={{ display: 'grid', gridTemplateColumns: '1fr 80px 60px 100px', borderBottom: billData.is_paid ? '1px dashed rgba(255,255,255,0.3)' : '1px dashed var(--bg-border)', paddingBottom: '8px', marginBottom: '12px', fontSize: '12px', fontWeight: 900, color: billData.is_paid ? 'rgba(255,255,255,0.8)' : 'var(--text-muted)' }}>
-                      <span>Item</span><span style={{ textAlign: 'right' }}>Price</span><span style={{ textAlign: 'right' }}>Qty</span><span style={{ textAlign: 'right' }}>Total</span>
-                   </div>
-                   {billData.items.map((i, idx) => (
-                      <div key={idx} style={{ marginBottom: '8px' }}>
-                        <div style={{ display: 'grid', gridTemplateColumns: '1fr 80px 60px 100px', fontSize: '15px', fontWeight: 800, color: billData.is_paid ? '#ffffff' : 'var(--text-primary)' }}>
-                          <span style={{ textTransform: 'uppercase' }}>
-                            {getLocalizedItemName(i, resolvedMenuLang, allItems)}
-                            {i.notes && String(i.notes).trim() ? <span style={{ color: '#d97706', fontStyle: 'italic', marginLeft: '6px' }}>({String(i.notes).trim()})</span> : null}
-                          </span>
-                          <span style={{ textAlign: 'right' }}>₹{Math.round(i.price)}</span>
-                          <span style={{ textAlign: 'right' }}>{i.quantity}</span>
-                          <span style={{ textAlign: 'right' }}>₹{(i.price * i.quantity).toFixed(2)}</span>
-                        </div>
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 80px 60px 100px', borderBottom: billData.is_paid ? '1px dashed rgba(255,255,255,0.3)' : '1px dashed var(--bg-border)', paddingBottom: '8px', marginBottom: '12px', fontSize: '12px', fontWeight: 900, color: billData.is_paid ? 'rgba(255,255,255,0.8)' : 'var(--text-muted)' }}>
+                    <span>Item</span><span style={{ textAlign: 'right' }}>Price</span><span style={{ textAlign: 'right' }}>Qty</span><span style={{ textAlign: 'right' }}>Total</span>
+                  </div>
+                  {billData.items.map((i, idx) => (
+                    <div key={idx} style={{ marginBottom: '8px' }}>
+                      <div style={{ display: 'grid', gridTemplateColumns: '1fr 80px 60px 100px', fontSize: '15px', fontWeight: 800, color: billData.is_paid ? '#ffffff' : 'var(--text-primary)' }}>
+                        <span style={{ textTransform: 'uppercase' }}>
+                          {getLocalizedItemName(i, resolvedMenuLang, allItems)}
+                          {i.notes && String(i.notes).trim() ? <span style={{ color: '#d97706', fontStyle: 'italic', marginLeft: '6px' }}>({String(i.notes).trim()})</span> : null}
+                        </span>
+                        <span style={{ textAlign: 'right' }}>₹{Math.round(i.price)}</span>
+                        <span style={{ textAlign: 'right' }}>{i.quantity}</span>
+                        <span style={{ textAlign: 'right' }}>₹{(i.price * i.quantity).toFixed(2)}</span>
                       </div>
-                   ))}
-                   {billData.notes && String(billData.notes).trim() && (
-                      <div style={{ marginTop: '8px', padding: '6px 10px', backgroundColor: 'rgba(245, 158, 11, 0.1)', border: '1px dashed rgba(245, 158, 11, 0.35)', borderRadius: '6px', fontSize: '12px', color: '#d97706', fontStyle: 'italic' }}>
-                        Note: {String(billData.notes).trim()}
-                      </div>
-                   )}
+                    </div>
+                  ))}
+                  {billData.notes && String(billData.notes).trim() && (
+                    <div style={{ marginTop: '8px', padding: '6px 10px', backgroundColor: 'rgba(245, 158, 11, 0.1)', border: '1px dashed rgba(245, 158, 11, 0.35)', borderRadius: '6px', fontSize: '12px', color: '#d97706', fontStyle: 'italic' }}>
+                      Note: {String(billData.notes).trim()}
+                    </div>
+                  )}
                 </div>
 
                 <div style={{ borderTop: billData.is_paid ? '1px dashed rgba(255,255,255,0.3)' : '1px dashed var(--bg-border)', paddingTop: '16px', display: 'flex', flexDirection: 'column', gap: '8px', color: billData.is_paid ? 'rgba(255,255,255,0.9)' : 'var(--text-secondary)' }}>
-                   <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '14px', fontWeight: 800 }}><span>SUBTOTAL</span><span>₹{parseFloat(billData.subtotal || 0).toFixed(2)}</span></div>
-                   {parseFloat(billData.gst || 0) > 0 && (
-                     <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '14px', fontWeight: 800 }}><span>GST {billData.gst_percentage ? `(${billData.gst_percentage}%)` : ''}</span><span>₹{parseFloat(billData.gst).toFixed(2)}</span></div>
-                   )}
-                   {parseFloat(billData.cgst || 0) > 0 && (
-                     <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '14px', fontWeight: 800 }}><span>CGST {billData.cgst_percentage ? `(${billData.cgst_percentage}%)` : ''}</span><span>₹{parseFloat(billData.cgst).toFixed(2)}</span></div>
-                   )}
-                   {parseFloat(billData.sgst || 0) > 0 && (
-                     <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '14px', fontWeight: 800 }}><span>SGST {billData.sgst_percentage ? `(${billData.sgst_percentage}%)` : ''}</span><span>₹{parseFloat(billData.sgst).toFixed(2)}</span></div>
-                   )}
-                   {(parseFloat(billData.discount_amount || 0) > 0 || parseFloat(billData.discount_percentage || 0) > 0) && (
-                     <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '14px', fontWeight: 800, color: '#ef4444' }}>
-                       <span>DISCOUNT {billData.discount_type === 'amount' ? '(₹)' : (billData.discount_percentage ? `(${billData.discount_percentage}%)` : '')}</span>
-                       <span>-₹{parseFloat(billData.discount_amount || 0).toFixed(2)}</span>
-                     </div>
-                   )}
-                   {parseFloat(billData.round_off || 0) > 0 && (
-                     <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '14px', fontWeight: 800, color: '#0284c7' }}><span>ROUND OFF</span><span>+₹{parseFloat(billData.round_off).toFixed(2)}</span></div>
-                   )}
-                   <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '42px', fontWeight: 1000, color: billData.is_paid ? '#ffffff' : '#10b981', borderTop: billData.is_paid ? '4px double rgba(255,255,255,0.4)' : '4px double var(--bg-border)', marginTop: '12px', paddingTop: '12px' }}><span>TOTAL</span><span>₹{parseFloat(billData.final_amount || 0).toFixed(2)}</span></div>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '14px', fontWeight: 800 }}><span>SUBTOTAL</span><span>₹{parseFloat(billData.subtotal || 0).toFixed(2)}</span></div>
+                  {parseFloat(billData.gst || 0) > 0 && (
+                    <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '14px', fontWeight: 800 }}><span>GST {billData.gst_percentage ? `(${billData.gst_percentage}%)` : ''}</span><span>₹{parseFloat(billData.gst).toFixed(2)}</span></div>
+                  )}
+                  {parseFloat(billData.cgst || 0) > 0 && (
+                    <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '14px', fontWeight: 800 }}><span>CGST {billData.cgst_percentage ? `(${billData.cgst_percentage}%)` : ''}</span><span>₹{parseFloat(billData.cgst).toFixed(2)}</span></div>
+                  )}
+                  {parseFloat(billData.sgst || 0) > 0 && (
+                    <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '14px', fontWeight: 800 }}><span>SGST {billData.sgst_percentage ? `(${billData.sgst_percentage}%)` : ''}</span><span>₹{parseFloat(billData.sgst).toFixed(2)}</span></div>
+                  )}
+                  {(parseFloat(billData.discount_amount || 0) > 0 || parseFloat(billData.discount_percentage || 0) > 0) && (
+                    <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '14px', fontWeight: 800, color: '#ef4444' }}>
+                      <span>DISCOUNT {billData.discount_type === 'amount' ? '(₹)' : (billData.discount_percentage ? `(${billData.discount_percentage}%)` : '')}</span>
+                      <span>-₹{parseFloat(billData.discount_amount || 0).toFixed(2)}</span>
+                    </div>
+                  )}
+                  {parseFloat(billData.round_off || 0) > 0 && (
+                    <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '14px', fontWeight: 800, color: '#0284c7' }}><span>ROUND OFF</span><span>+₹{parseFloat(billData.round_off).toFixed(2)}</span></div>
+                  )}
+                  <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '42px', fontWeight: 1000, color: billData.is_paid ? '#ffffff' : '#10b981', borderTop: billData.is_paid ? '4px double rgba(255,255,255,0.4)' : '4px double var(--bg-border)', marginTop: '12px', paddingTop: '12px' }}><span>TOTAL</span><span>₹{parseFloat(billData.final_amount || 0).toFixed(2)}</span></div>
                 </div>
 
                 {!billData.is_paid && (
-                  <div 
+                  <div
                     onClick={() => {
                       const btn = document.querySelector('.btn-modify-invoice');
                       if (btn) btn.scrollIntoView({ behavior: 'smooth' });
@@ -1748,7 +1806,7 @@ const OrderModal = ({ table, onClose, initialMenu, allTables: passedTables, floo
                   {!billData.is_paid ? (
                     <button onClick={rollbackBill} className="btn-modify-invoice" style={{ width: '100%', padding: '14px', borderRadius: '14px', border: '1px solid var(--bg-border)', backgroundColor: 'var(--bg-base)', color: 'var(--text-primary)', fontWeight: 800, cursor: 'pointer', boxShadow: '0 2px 8px rgba(0, 0, 0, 0.08)', transition: 'background-color 0.2s' }}>MODIFY INVOICE</button>
                   ) : (
-                    <div style={{textAlign: 'center', padding: '18px', backgroundColor: 'rgba(255, 255, 255, 0.2)', borderRadius: '18px', color: '#ffffff', fontWeight: 950, fontSize: '18px' }}>SUCCESSFULLY SETTLED</div>
+                    <div style={{ textAlign: 'center', padding: '18px', backgroundColor: 'rgba(255, 255, 255, 0.2)', borderRadius: '18px', color: '#ffffff', fontWeight: 950, fontSize: '18px' }}>SUCCESSFULLY SETTLED</div>
                   )}
                 </div>
               </div>
@@ -1785,746 +1843,746 @@ const OrderModal = ({ table, onClose, initialMenu, allTables: passedTables, floo
                 </button>
               )}
               <div style={{ width: '380px', height: '100%', minHeight: 0, padding: '32px', backgroundColor: 'var(--bg-card)', display: 'flex', flexDirection: 'column', gap: '20px', overflowY: 'auto' }}>
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
-                     {!billData.is_paid && (
-                        <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
-                          
-                          {/* Payment Method Section */}
-                          <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
+                  {!billData.is_paid && (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
+
+                      {/* Payment Method Section */}
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                        <label style={{ fontSize: '11px', fontWeight: 900, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
+                          PAYMENT METHOD
+                        </label>
+                        <div style={{ display: 'flex', gap: '6px' }}>
+                          <button
+                            type="button"
+                            onClick={() => setSelectedPaymentMethod('cash')}
+                            style={{
+                              flex: 1,
+                              padding: '12px 6px',
+                              backgroundColor: selectedPaymentMethod === 'cash' ? '#10b981' : '#ffffff',
+                              color: selectedPaymentMethod === 'cash' ? 'white' : '#475569',
+                              border: selectedPaymentMethod === 'cash' ? 'none' : '1px solid #cbd5e1',
+                              borderRadius: '12px',
+                              fontWeight: 1000,
+                              cursor: 'pointer',
+                              fontSize: '12px',
+                              textTransform: 'uppercase',
+                              transition: 'all 0.2s'
+                            }}
+                          >
+                            Cash
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setSelectedPaymentMethod('upi')}
+                            style={{
+                              flex: 1,
+                              padding: '12px 6px',
+                              backgroundColor: selectedPaymentMethod === 'upi' ? '#0ea5e9' : '#ffffff',
+                              color: selectedPaymentMethod === 'upi' ? 'white' : '#475569',
+                              border: selectedPaymentMethod === 'upi' ? 'none' : '1px solid #cbd5e1',
+                              borderRadius: '12px',
+                              fontWeight: 1000,
+                              cursor: 'pointer',
+                              fontSize: '12px',
+                              textTransform: 'uppercase',
+                              transition: 'all 0.2s'
+                            }}
+                          >
+                            Online
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSelectedPaymentMethod('partial');
+                              if (!partialCashAmount && !partialOnlineAmount) {
+                                const tot = parseFloat(billData?.final_amount || 0);
+                                const half = Math.floor(tot / 2);
+                                setPartialCashAmount(String(half));
+                                setPartialOnlineAmount(String(Math.round((tot - half) * 100) / 100));
+                              }
+                            }}
+                            style={{
+                              flex: 1,
+                              padding: '12px 6px',
+                              backgroundColor: selectedPaymentMethod === 'partial' ? '#8b5cf6' : '#ffffff',
+                              color: selectedPaymentMethod === 'partial' ? 'white' : '#475569',
+                              border: selectedPaymentMethod === 'partial' ? 'none' : '1px solid #cbd5e1',
+                              borderRadius: '12px',
+                              fontWeight: 1000,
+                              cursor: 'pointer',
+                              fontSize: '12px',
+                              textTransform: 'uppercase',
+                              transition: 'all 0.2s',
+                              whiteSpace: 'nowrap'
+                            }}
+                          >
+                            {t('partial', 'Partial')}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setSelectedPaymentMethod('credit')}
+                            style={{
+                              flex: 1,
+                              padding: '12px 6px',
+                              backgroundColor: selectedPaymentMethod === 'credit' ? '#f59e0b' : '#ffffff',
+                              color: selectedPaymentMethod === 'credit' ? 'white' : '#475569',
+                              border: selectedPaymentMethod === 'credit' ? 'none' : '1px solid #cbd5e1',
+                              borderRadius: '12px',
+                              fontWeight: 1000,
+                              cursor: 'pointer',
+                              fontSize: '12px',
+                              textTransform: 'uppercase',
+                              transition: 'all 0.2s'
+                            }}
+                          >
+                            Credit
+                          </button>
+                        </div>
+                      </div>
+
+                      {/* Food Delivery Partner Section (Only for Online Counter!) */}
+                      {isOnlineCounter && (
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', paddingTop: '8px', borderTop: '1px solid var(--bg-border)' }}>
+                          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                             <label style={{ fontSize: '11px', fontWeight: 900, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
-                              PAYMENT METHOD
+                              FOOD DELIVERY SERVICE (OPTIONAL)
                             </label>
-                            <div style={{ display: 'flex', gap: '6px' }}>
-                              <button 
+                            {selectedDeliveryPartner && (
+                              <button
                                 type="button"
-                                onClick={() => setSelectedPaymentMethod('cash')} 
-                                style={{ 
-                                  flex: 1, 
-                                  padding: '12px 6px', 
-                                  backgroundColor: selectedPaymentMethod === 'cash' ? '#10b981' : '#ffffff', 
-                                  color: selectedPaymentMethod === 'cash' ? 'white' : '#475569', 
-                                  border: selectedPaymentMethod === 'cash' ? 'none' : '1px solid #cbd5e1', 
-                                  borderRadius: '12px', 
-                                  fontWeight: 1000, 
-                                  cursor: 'pointer', 
-                                  fontSize: '12px', 
-                                  textTransform: 'uppercase', 
-                                  transition: 'all 0.2s'
-                                }}
+                                onClick={() => setSelectedDeliveryPartner('')}
+                                style={{ background: 'none', border: 'none', color: '#f43f5e', fontSize: '11px', fontWeight: 800, cursor: 'pointer', padding: 0 }}
                               >
-                                Cash
+                                Clear
                               </button>
-                              <button 
-                                type="button"
-                                onClick={() => setSelectedPaymentMethod('upi')} 
-                                style={{ 
-                                  flex: 1, 
-                                  padding: '12px 6px', 
-                                  backgroundColor: selectedPaymentMethod === 'upi' ? '#0ea5e9' : '#ffffff', 
-                                  color: selectedPaymentMethod === 'upi' ? 'white' : '#475569', 
-                                  border: selectedPaymentMethod === 'upi' ? 'none' : '1px solid #cbd5e1', 
-                                  borderRadius: '12px', 
-                                  fontWeight: 1000, 
-                                  cursor: 'pointer', 
-                                  fontSize: '12px', 
-                                  textTransform: 'uppercase', 
-                                  transition: 'all 0.2s'
-                                }}
-                              >
-                                Online
-                              </button>
-                              <button 
-                                type="button"
-                                onClick={() => {
-                                  setSelectedPaymentMethod('partial');
-                                  if (!partialCashAmount && !partialOnlineAmount) {
-                                    const tot = parseFloat(billData?.final_amount || 0);
-                                    const half = Math.floor(tot / 2);
-                                    setPartialCashAmount(String(half));
-                                    setPartialOnlineAmount(String(Math.round((tot - half) * 100) / 100));
-                                  }
-                                }} 
-                                style={{ 
-                                  flex: 1, 
-                                  padding: '12px 6px', 
-                                  backgroundColor: selectedPaymentMethod === 'partial' ? '#8b5cf6' : '#ffffff', 
-                                  color: selectedPaymentMethod === 'partial' ? 'white' : '#475569', 
-                                  border: selectedPaymentMethod === 'partial' ? 'none' : '1px solid #cbd5e1', 
-                                  borderRadius: '12px', 
-                                  fontWeight: 1000, 
-                                  cursor: 'pointer', 
-                                  fontSize: '12px', 
-                                  textTransform: 'uppercase', 
-                                  transition: 'all 0.2s',
-                                  whiteSpace: 'nowrap'
-                                }}
-                              >
-                                {t('partial', 'Partial')}
-                              </button>
-                              <button 
-                                type="button"
-                                onClick={() => setSelectedPaymentMethod('credit')} 
-                                style={{ 
-                                  flex: 1, 
-                                  padding: '12px 6px', 
-                                  backgroundColor: selectedPaymentMethod === 'credit' ? '#f59e0b' : '#ffffff', 
-                                  color: selectedPaymentMethod === 'credit' ? 'white' : '#475569', 
-                                  border: selectedPaymentMethod === 'credit' ? 'none' : '1px solid #cbd5e1', 
-                                  borderRadius: '12px', 
-                                  fontWeight: 1000, 
-                                  cursor: 'pointer', 
-                                  fontSize: '12px', 
-                                  textTransform: 'uppercase', 
-                                  transition: 'all 0.2s'
-                                }}
-                              >
-                                Credit
-                              </button>
-                            </div>
+                            )}
                           </div>
 
-                          {/* Food Delivery Partner Section (Only for Online Counter!) */}
-                          {isOnlineCounter && (
-                            <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', paddingTop: '8px', borderTop: '1px solid var(--bg-border)' }}>
-                              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                                <label style={{ fontSize: '11px', fontWeight: 900, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
-                                  FOOD DELIVERY SERVICE (OPTIONAL)
-                                </label>
-                                {selectedDeliveryPartner && (
-                                  <button 
-                                    type="button" 
-                                    onClick={() => setSelectedDeliveryPartner('')} 
-                                    style={{ background: 'none', border: 'none', color: '#f43f5e', fontSize: '11px', fontWeight: 800, cursor: 'pointer', padding: 0 }}
+                          <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
+                            {customDeliveryPartners.map(partner => {
+                              const isSelected = selectedDeliveryPartner === partner;
+                              return (
+                                <div
+                                  key={partner}
+                                  style={{
+                                    display: 'inline-flex',
+                                    alignItems: 'center',
+                                    gap: '6px',
+                                    padding: '8px 10px',
+                                    backgroundColor: isSelected ? (partner === 'Zomato' ? '#e11d48' : partner === 'Swiggy' ? '#ea580c' : '#8b5cf6') : '#ffffff',
+                                    color: isSelected ? 'white' : '#475569',
+                                    border: isSelected ? 'none' : '1px solid #cbd5e1',
+                                    borderRadius: '12px',
+                                    fontWeight: 1000,
+                                    fontSize: '12px',
+                                    transition: 'all 0.2s'
+                                  }}
+                                >
+                                  <span
+                                    onClick={() => setSelectedDeliveryPartner(isSelected ? '' : partner)}
+                                    style={{ cursor: 'pointer', textTransform: 'uppercase' }}
                                   >
-                                    Clear
+                                    {partner}
+                                  </span>
+                                  <button
+                                    type="button"
+                                    title={`Rename ${partner}`}
+                                    onClick={(e) => { e.stopPropagation(); handleRenamePartner(partner); }}
+                                    style={{ background: 'none', border: 'none', color: isSelected ? 'rgba(255,255,255,0.9)' : '#94a3b8', cursor: 'pointer', padding: '1px', display: 'flex', alignItems: 'center' }}
+                                  >
+                                    <Edit2 size={12} />
                                   </button>
+                                  <button
+                                    type="button"
+                                    title={`Delete ${partner}`}
+                                    onClick={(e) => { e.stopPropagation(); handleDeletePartner(partner); }}
+                                    style={{ background: 'none', border: 'none', color: isSelected ? 'rgba(255,255,255,0.9)' : '#ef4444', cursor: 'pointer', padding: '1px', display: 'flex', alignItems: 'center' }}
+                                  >
+                                    <Trash2 size={12} />
+                                  </button>
+                                </div>
+                              );
+                            })}
+                          </div>
+
+                          {!showAddPartnerInput ? (
+                            <button
+                              type="button"
+                              onClick={() => setShowAddPartnerInput(true)}
+                              style={{ background: 'none', border: 'none', color: '#a855f7', fontSize: '12px', fontWeight: 800, cursor: 'pointer', textAlign: 'left', marginTop: '2px', padding: '2px 0' }}
+                            >
+                              + Add Food Delivery Service
+                            </button>
+                          ) : (
+                            <div style={{ display: 'flex', gap: '6px', marginTop: '4px' }}>
+                              <input
+                                type="text"
+                                placeholder="Partner Name (e.g. UberEats)"
+                                value={newPartnerName}
+                                onChange={e => setNewPartnerName(e.target.value)}
+                                onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); handleAddDeliveryPartner(); } }}
+                                style={{ flex: 1, padding: '8px 12px', borderRadius: '8px', border: '1px solid #cbd5e1', backgroundColor: '#ffffff', color: '#0f172a', fontSize: '12px', outline: 'none' }}
+                              />
+                              <button type="button" onClick={handleAddDeliveryPartner} style={{ padding: '8px 12px', borderRadius: '8px', backgroundColor: '#a855f7', color: 'white', border: 'none', fontWeight: 800, fontSize: '12px', cursor: 'pointer' }}>Add</button>
+                              <button type="button" onClick={() => setShowAddPartnerInput(false)} style={{ padding: '8px', borderRadius: '8px', backgroundColor: '#e2e8f0', border: 'none', color: '#64748b', cursor: 'pointer' }}><X size={14} /></button>
+                            </div>
+                          )}
+                        </div>
+                      )}
+
+                      {selectedPaymentMethod === 'partial' && (
+                        <div style={{
+                          backgroundColor: 'var(--bg-card)',
+                          borderRadius: '16px',
+                          padding: '16px',
+                          border: '1.5px solid #8b5cf6',
+                          display: 'flex',
+                          flexDirection: 'column',
+                          gap: '12px',
+                          boxShadow: '0 4px 16px rgba(139,92,246,0.1)'
+                        }}>
+                          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                            <span style={{ fontSize: '11px', fontWeight: 900, color: '#8b5cf6', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
+                              {t('partial_payment', 'Partial Payment')}
+                            </span>
+                            <span style={{ fontSize: '12px', fontWeight: 900, color: 'var(--text-primary)' }}>
+                              {t('bill_total', 'Bill Total')}: ₹{parseFloat(billData?.final_amount || 0).toFixed(2)}
+                            </span>
+                          </div>
+
+                          {/* Quick Split Buttons */}
+                          <div style={{ display: 'flex', gap: '8px' }}>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const tot = parseFloat(billData?.final_amount || 0);
+                                const half = Math.floor(tot / 2);
+                                setPartialCashAmount(String(half));
+                                setPartialOnlineAmount(String(Math.round((tot - half) * 100) / 100));
+                              }}
+                              style={{
+                                flex: 1,
+                                padding: '6px 8px',
+                                borderRadius: '8px',
+                                backgroundColor: 'rgba(139,92,246,0.12)',
+                                color: '#8b5cf6',
+                                border: '1px solid rgba(139,92,246,0.3)',
+                                fontSize: '11px',
+                                fontWeight: 800,
+                                cursor: 'pointer'
+                              }}
+                            >
+                              ⚡ {t('split_50_50', '50 / 50 Split')}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const tot = parseFloat(billData?.final_amount || 0);
+                                const cash = parseFloat(partialCashAmount || 0);
+                                const rem = Math.max(0, Math.round((tot - cash) * 100) / 100);
+                                setPartialOnlineAmount(String(rem));
+                              }}
+                              style={{
+                                flex: 1,
+                                padding: '6px 8px',
+                                borderRadius: '8px',
+                                backgroundColor: 'rgba(14,165,233,0.12)',
+                                color: '#0ea5e9',
+                                border: '1px solid rgba(14,165,233,0.3)',
+                                fontSize: '11px',
+                                fontWeight: 800,
+                                cursor: 'pointer'
+                              }}
+                            >
+                              Fill Online Rem.
+                            </button>
+                          </div>
+
+                          {/* Cash Amount Field */}
+                          <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
+                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                              <label style={{ fontSize: '11px', fontWeight: 800, color: '#10b981' }}>
+                                💵 {t('cash_amount', 'Cash Amount')} (₹)
+                              </label>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const tot = parseFloat(billData?.final_amount || 0);
+                                  const online = parseFloat(partialOnlineAmount || 0);
+                                  const rem = Math.max(0, Math.round((tot - online) * 100) / 100);
+                                  setPartialCashAmount(String(rem));
+                                }}
+                                style={{ fontSize: '10px', background: 'none', border: 'none', color: '#10b981', fontWeight: 800, cursor: 'pointer', textDecoration: 'underline' }}
+                              >
+                                {t('fill_balance', 'Fill Balance')}
+                              </button>
+                            </div>
+                            <input
+                              type="number"
+                              min="0"
+                              max={billData?.final_amount || undefined}
+                              step="any"
+                              placeholder="0.00"
+                              value={partialCashAmount}
+                              onChange={(e) => setPartialCashAmount(e.target.value)}
+                              style={{
+                                padding: '10px 12px',
+                                borderRadius: '10px',
+                                border: '1px solid var(--border-color)',
+                                backgroundColor: 'var(--bg-base)',
+                                color: 'var(--text-primary)',
+                                fontWeight: 800,
+                                fontSize: '14px',
+                                outline: 'none',
+                                width: '100%',
+                                boxSizing: 'border-box'
+                              }}
+                            />
+                          </div>
+
+                          {/* Online Amount Field */}
+                          <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
+                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                              <label style={{ fontSize: '11px', fontWeight: 800, color: '#0ea5e9' }}>
+                                💳 {t('online_amount', 'Online Amount')} (₹)
+                              </label>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const tot = parseFloat(billData?.final_amount || 0);
+                                  const cash = parseFloat(partialCashAmount || 0);
+                                  const rem = Math.max(0, Math.round((tot - cash) * 100) / 100);
+                                  setPartialOnlineAmount(String(rem));
+                                }}
+                                style={{ fontSize: '10px', background: 'none', border: 'none', color: '#0ea5e9', fontWeight: 800, cursor: 'pointer', textDecoration: 'underline' }}
+                              >
+                                {t('fill_balance', 'Fill Balance')}
+                              </button>
+                            </div>
+                            <input
+                              type="number"
+                              min="0"
+                              max={billData?.final_amount || undefined}
+                              step="any"
+                              placeholder="0.00"
+                              value={partialOnlineAmount}
+                              onChange={(e) => setPartialOnlineAmount(e.target.value)}
+                              style={{
+                                padding: '10px 12px',
+                                borderRadius: '10px',
+                                border: '1px solid var(--border-color)',
+                                backgroundColor: 'var(--bg-base)',
+                                color: 'var(--text-primary)',
+                                fontWeight: 800,
+                                fontSize: '14px',
+                                outline: 'none',
+                                width: '100%',
+                                boxSizing: 'border-box'
+                              }}
+                            />
+                          </div>
+
+                          {/* Summary & Difference Calculation Banner */}
+                          {(() => {
+                            const billTotal = parseFloat(billData?.final_amount || 0);
+                            const cash = parseFloat(partialCashAmount || 0);
+                            const online = parseFloat(partialOnlineAmount || 0);
+                            const totalPaid = Math.round((cash + online) * 100) / 100;
+                            const roundedTotal = Math.round(billTotal * 100) / 100;
+                            const diff = Math.round((roundedTotal - totalPaid) * 100) / 100;
+                            const isMatch = Math.abs(diff) < 0.01 && (cash > 0 || online > 0);
+                            const isUnder = diff > 0.009;
+                            const isOver = diff < -0.009;
+
+                            return (
+                              <div style={{
+                                padding: '10px 12px',
+                                borderRadius: '10px',
+                                backgroundColor: isMatch ? 'rgba(16,185,129,0.1)' : isOver ? 'rgba(239,68,68,0.1)' : 'rgba(245,158,11,0.1)',
+                                border: `1px solid ${isMatch ? '#10b981' : isOver ? '#ef4444' : '#f59e0b'}`,
+                                display: 'flex',
+                                flexDirection: 'column',
+                                gap: '4px'
+                              }}>
+                                <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '11px', fontWeight: 800 }}>
+                                  <span style={{ color: 'var(--text-secondary)' }}>{t('total_paid', 'Total Paid')}:</span>
+                                  <span style={{ color: isMatch ? '#10b981' : isOver ? '#ef4444' : '#f59e0b', fontWeight: 900 }}>
+                                    ₹{totalPaid.toFixed(2)} / ₹{roundedTotal.toFixed(2)}
+                                  </span>
+                                </div>
+                                {isMatch ? (
+                                  <div style={{ color: '#10b981', fontSize: '11px', fontWeight: 900, display: 'flex', alignItems: 'center', gap: '4px' }}>
+                                    ✓ {t('amounts_match_ready', 'Amounts match! Ready to settle.')}
+                                  </div>
+                                ) : isUnder ? (
+                                  <div style={{ color: '#f59e0b', fontSize: '11px', fontWeight: 900 }}>
+                                    ⚠️ ₹{diff.toFixed(2)} {t('remaining_to_allocate', 'remaining to allocate')}
+                                  </div>
+                                ) : isOver ? (
+                                  <div style={{ color: '#ef4444', fontSize: '11px', fontWeight: 900 }}>
+                                    ❌ ₹{Math.abs(diff).toFixed(2)} {t('excess_amount', 'excess amount (exceeds bill)')}
+                                  </div>
+                                ) : (
+                                  <div style={{ color: '#f59e0b', fontSize: '11px', fontWeight: 800 }}>
+                                    Enter cash and online payment amounts
+                                  </div>
                                 )}
                               </div>
+                            );
+                          })()}
+                        </div>
+                      )}
 
-                              <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
-                                {customDeliveryPartners.map(partner => {
-                                  const isSelected = selectedDeliveryPartner === partner;
-                                  return (
-                                    <div 
-                                      key={partner}
-                                      style={{ 
-                                        display: 'inline-flex', 
-                                        alignItems: 'center', 
-                                        gap: '6px',
-                                        padding: '8px 10px', 
-                                        backgroundColor: isSelected ? (partner === 'Zomato' ? '#e11d48' : partner === 'Swiggy' ? '#ea580c' : '#8b5cf6') : '#ffffff', 
-                                        color: isSelected ? 'white' : '#475569', 
-                                        border: isSelected ? 'none' : '1px solid #cbd5e1', 
-                                        borderRadius: '12px', 
-                                        fontWeight: 1000, 
-                                        fontSize: '12px',
-                                        transition: 'all 0.2s'
-                                      }}
-                                    >
-                                      <span 
-                                        onClick={() => setSelectedDeliveryPartner(isSelected ? '' : partner)}
-                                        style={{ cursor: 'pointer', textTransform: 'uppercase' }}
-                                      >
-                                        {partner}
-                                      </span>
-                                      <button 
-                                        type="button" 
-                                        title={`Rename ${partner}`}
-                                        onClick={(e) => { e.stopPropagation(); handleRenamePartner(partner); }}
-                                        style={{ background: 'none', border: 'none', color: isSelected ? 'rgba(255,255,255,0.9)' : '#94a3b8', cursor: 'pointer', padding: '1px', display: 'flex', alignItems: 'center' }}
-                                      >
-                                        <Edit2 size={12} />
-                                      </button>
-                                      <button 
-                                        type="button" 
-                                        title={`Delete ${partner}`}
-                                        onClick={(e) => { e.stopPropagation(); handleDeletePartner(partner); }}
-                                        style={{ background: 'none', border: 'none', color: isSelected ? 'rgba(255,255,255,0.9)' : '#ef4444', cursor: 'pointer', padding: '1px', display: 'flex', alignItems: 'center' }}
-                                      >
-                                        <Trash2 size={12} />
-                                      </button>
-                                    </div>
-                                  );
-                                })}
-                              </div>
+                      {selectedPaymentMethod === 'credit' && (
+                        <div style={{ marginTop: '4px', display: 'flex', flexDirection: 'column', gap: '10px', textAlign: 'left' }}>
+                          {/* Compact Customer / Vendor segmented toggle */}
+                          <div style={{ display: 'flex', gap: '4px', padding: '3px', borderRadius: '9px', backgroundColor: 'var(--bg-card)', border: '1px solid var(--bg-border)' }}>
+                            <button
+                              type="button"
+                              className="btn-no-override"
+                              onClick={() => setPartyType('customer')}
+                              style={{
+                                flex: 1,
+                                padding: '7px 10px',
+                                borderRadius: '6px',
+                                fontSize: '12px',
+                                fontWeight: 700,
+                                backgroundColor: partyType === 'customer' ? '#0ea5e9' : 'transparent',
+                                color: partyType === 'customer' ? '#ffffff' : 'var(--text-secondary)',
+                                border: 'none',
+                                cursor: 'pointer',
+                                transition: 'all 0.15s'
+                              }}
+                            >
+                              Customer
+                            </button>
+                            <button
+                              type="button"
+                              className="btn-no-override"
+                              onClick={() => { setPartyType('vendor'); setIsSavedCustomerOpen(false); }}
+                              style={{
+                                flex: 1,
+                                padding: '7px 10px',
+                                borderRadius: '6px',
+                                fontSize: '12px',
+                                fontWeight: 700,
+                                backgroundColor: partyType === 'vendor' ? '#0ea5e9' : 'transparent',
+                                color: partyType === 'vendor' ? '#ffffff' : 'var(--text-secondary)',
+                                border: 'none',
+                                cursor: 'pointer',
+                                transition: 'all 0.15s'
+                              }}
+                            >
+                              Vendor
+                            </button>
+                          </div>
 
-                              {!showAddPartnerInput ? (
-                                <button 
-                                  type="button" 
-                                  onClick={() => setShowAddPartnerInput(true)} 
-                                  style={{ background: 'none', border: 'none', color: '#a855f7', fontSize: '12px', fontWeight: 800, cursor: 'pointer', textAlign: 'left', marginTop: '2px', padding: '2px 0' }}
-                                >
-                                  + Add Food Delivery Service
-                                </button>
-                              ) : (
-                                <div style={{ display: 'flex', gap: '6px', marginTop: '4px' }}>
-                                  <input 
-                                    type="text" 
-                                    placeholder="Partner Name (e.g. UberEats)" 
-                                    value={newPartnerName}
-                                    onChange={e => setNewPartnerName(e.target.value)}
-                                    onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); handleAddDeliveryPartner(); } }}
-                                    style={{ flex: 1, padding: '8px 12px', borderRadius: '8px', border: '1px solid #cbd5e1', backgroundColor: '#ffffff', color: '#0f172a', fontSize: '12px', outline: 'none' }}
-                                  />
-                                  <button type="button" onClick={handleAddDeliveryPartner} style={{ padding: '8px 12px', borderRadius: '8px', backgroundColor: '#a855f7', color: 'white', border: 'none', fontWeight: 800, fontSize: '12px', cursor: 'pointer' }}>Add</button>
-                                  <button type="button" onClick={() => setShowAddPartnerInput(false)} style={{ padding: '8px', borderRadius: '8px', backgroundColor: '#e2e8f0', border: 'none', color: '#64748b', cursor: 'pointer' }}><X size={14} /></button>
-                                </div>
-                              )}
-                            </div>
-                          )}
-
-                          {selectedPaymentMethod === 'partial' && (
-                            <div style={{
-                              backgroundColor: 'var(--bg-card)',
-                              borderRadius: '16px',
-                              padding: '16px',
-                              border: '1.5px solid #8b5cf6',
-                              display: 'flex',
-                              flexDirection: 'column',
-                              gap: '12px',
-                              boxShadow: '0 4px 16px rgba(139,92,246,0.1)'
-                            }}>
-                              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                                <span style={{ fontSize: '11px', fontWeight: 900, color: '#8b5cf6', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
-                                  {t('partial_payment', 'Partial Payment')}
-                                </span>
-                                <span style={{ fontSize: '12px', fontWeight: 900, color: 'var(--text-primary)' }}>
-                                  {t('bill_total', 'Bill Total')}: ₹{parseFloat(billData?.final_amount || 0).toFixed(2)}
-                                </span>
-                              </div>
-
-                              {/* Quick Split Buttons */}
-                              <div style={{ display: 'flex', gap: '8px' }}>
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    const tot = parseFloat(billData?.final_amount || 0);
-                                    const half = Math.floor(tot / 2);
-                                    setPartialCashAmount(String(half));
-                                    setPartialOnlineAmount(String(Math.round((tot - half) * 100) / 100));
-                                  }}
-                                  style={{
-                                    flex: 1,
-                                    padding: '6px 8px',
-                                    borderRadius: '8px',
-                                    backgroundColor: 'rgba(139,92,246,0.12)',
-                                    color: '#8b5cf6',
-                                    border: '1px solid rgba(139,92,246,0.3)',
-                                    fontSize: '11px',
-                                    fontWeight: 800,
-                                    cursor: 'pointer'
-                                  }}
-                                >
-                                  ⚡ {t('split_50_50', '50 / 50 Split')}
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    const tot = parseFloat(billData?.final_amount || 0);
-                                    const cash = parseFloat(partialCashAmount || 0);
-                                    const rem = Math.max(0, Math.round((tot - cash) * 100) / 100);
-                                    setPartialOnlineAmount(String(rem));
-                                  }}
-                                  style={{
-                                    flex: 1,
-                                    padding: '6px 8px',
-                                    borderRadius: '8px',
-                                    backgroundColor: 'rgba(14,165,233,0.12)',
-                                    color: '#0ea5e9',
-                                    border: '1px solid rgba(14,165,233,0.3)',
-                                    fontSize: '11px',
-                                    fontWeight: 800,
-                                    cursor: 'pointer'
-                                  }}
-                                >
-                                  Fill Online Rem.
-                                </button>
-                              </div>
-
-                              {/* Cash Amount Field */}
-                              <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
-                                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                                  <label style={{ fontSize: '11px', fontWeight: 800, color: '#10b981' }}>
-                                    💵 {t('cash_amount', 'Cash Amount')} (₹)
-                                  </label>
+                          {partyType === 'customer' ? (
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                              {savedCustomers.length > 0 && (
+                                <div ref={savedCustomerDropdownRef} style={{ position: 'relative' }}>
                                   <button
                                     type="button"
+                                    className="btn-no-override"
                                     onClick={() => {
-                                      const tot = parseFloat(billData?.final_amount || 0);
-                                      const online = parseFloat(partialOnlineAmount || 0);
-                                      const rem = Math.max(0, Math.round((tot - online) * 100) / 100);
-                                      setPartialCashAmount(String(rem));
+                                      setIsSavedCustomerOpen(prev => {
+                                        if (!prev) setSavedCustomerSearch('');
+                                        return !prev;
+                                      });
                                     }}
-                                    style={{ fontSize: '10px', background: 'none', border: 'none', color: '#10b981', fontWeight: 800, cursor: 'pointer', textDecoration: 'underline' }}
-                                  >
-                                    {t('fill_balance', 'Fill Balance')}
-                                  </button>
-                                </div>
-                                <input
-                                  type="number"
-                                  min="0"
-                                  max={billData?.final_amount || undefined}
-                                  step="any"
-                                  placeholder="0.00"
-                                  value={partialCashAmount}
-                                  onChange={(e) => setPartialCashAmount(e.target.value)}
-                                  style={{
-                                    padding: '10px 12px',
-                                    borderRadius: '10px',
-                                    border: '1px solid var(--border-color)',
-                                    backgroundColor: 'var(--bg-base)',
-                                    color: 'var(--text-primary)',
-                                    fontWeight: 800,
-                                    fontSize: '14px',
-                                    outline: 'none',
-                                    width: '100%',
-                                    boxSizing: 'border-box'
-                                  }}
-                                />
-                              </div>
-
-                              {/* Online Amount Field */}
-                              <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
-                                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                                  <label style={{ fontSize: '11px', fontWeight: 800, color: '#0ea5e9' }}>
-                                    💳 {t('online_amount', 'Online Amount')} (₹)
-                                  </label>
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      const tot = parseFloat(billData?.final_amount || 0);
-                                      const cash = parseFloat(partialCashAmount || 0);
-                                      const rem = Math.max(0, Math.round((tot - cash) * 100) / 100);
-                                      setPartialOnlineAmount(String(rem));
+                                    style={{
+                                      width: '100%',
+                                      padding: '8px 10px',
+                                      borderRadius: '8px',
+                                      border: `1px solid ${isSavedCustomerOpen ? '#0ea5e9' : 'var(--bg-border)'}`,
+                                      backgroundColor: 'var(--bg-card)',
+                                      color: selectedCustomerId ? 'var(--text-primary)' : 'var(--text-secondary)',
+                                      fontSize: '12px',
+                                      fontWeight: 600,
+                                      display: 'flex',
+                                      alignItems: 'center',
+                                      justifyContent: 'space-between',
+                                      gap: '8px',
+                                      cursor: 'pointer',
+                                      boxSizing: 'border-box',
+                                      textAlign: 'left'
                                     }}
-                                    style={{ fontSize: '10px', background: 'none', border: 'none', color: '#0ea5e9', fontWeight: 800, cursor: 'pointer', textDecoration: 'underline' }}
                                   >
-                                    {t('fill_balance', 'Fill Balance')}
+                                    <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', flex: 1 }}>
+                                      {selectedCustomerId
+                                        ? (() => {
+                                          const sel = savedCustomers.find(c => String(c.customer_phone) === String(selectedCustomerId));
+                                          return sel ? `${sel.customer_name} (${sel.customer_phone})` : '-- Select Saved Customer --';
+                                        })()
+                                        : 'Select Saved Customer'}
+                                    </span>
+                                    <span style={{ display: 'flex', alignItems: 'center', gap: '4px', flexShrink: 0 }}>
+                                      {selectedCustomerId && (
+                                        <span
+                                          role="button"
+                                          aria-label="Clear selected customer"
+                                          onClick={(e) => {
+                                            e.stopPropagation();
+                                            setSelectedCustomerId('');
+                                            setCustomerName('');
+                                            setCustomerPhone('');
+                                          }}
+                                          style={{ display: 'inline-flex', alignItems: 'center', padding: '1px', color: 'var(--text-muted)', cursor: 'pointer' }}
+                                        >
+                                          <X size={13} />
+                                        </span>
+                                      )}
+                                      <ChevronDown size={14} style={{ color: 'var(--text-muted)', transform: isSavedCustomerOpen ? 'rotate(180deg)' : 'rotate(0deg)', transition: 'transform 0.15s' }} />
+                                    </span>
                                   </button>
-                                </div>
-                                <input
-                                  type="number"
-                                  min="0"
-                                  max={billData?.final_amount || undefined}
-                                  step="any"
-                                  placeholder="0.00"
-                                  value={partialOnlineAmount}
-                                  onChange={(e) => setPartialOnlineAmount(e.target.value)}
-                                  style={{
-                                    padding: '10px 12px',
-                                    borderRadius: '10px',
-                                    border: '1px solid var(--border-color)',
-                                    backgroundColor: 'var(--bg-base)',
-                                    color: 'var(--text-primary)',
-                                    fontWeight: 800,
-                                    fontSize: '14px',
-                                    outline: 'none',
-                                    width: '100%',
-                                    boxSizing: 'border-box'
-                                  }}
-                                />
-                              </div>
 
-                              {/* Summary & Difference Calculation Banner */}
-                              {(() => {
-                                const billTotal = parseFloat(billData?.final_amount || 0);
-                                const cash = parseFloat(partialCashAmount || 0);
-                                const online = parseFloat(partialOnlineAmount || 0);
-                                const totalPaid = Math.round((cash + online) * 100) / 100;
-                                const roundedTotal = Math.round(billTotal * 100) / 100;
-                                const diff = Math.round((roundedTotal - totalPaid) * 100) / 100;
-                                const isMatch = Math.abs(diff) < 0.01 && (cash > 0 || online > 0);
-                                const isUnder = diff > 0.009;
-                                const isOver = diff < -0.009;
-
-                                return (
-                                  <div style={{
-                                    padding: '10px 12px',
-                                    borderRadius: '10px',
-                                    backgroundColor: isMatch ? 'rgba(16,185,129,0.1)' : isOver ? 'rgba(239,68,68,0.1)' : 'rgba(245,158,11,0.1)',
-                                    border: `1px solid ${isMatch ? '#10b981' : isOver ? '#ef4444' : '#f59e0b'}`,
-                                    display: 'flex',
-                                    flexDirection: 'column',
-                                    gap: '4px'
-                                  }}>
-                                    <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '11px', fontWeight: 800 }}>
-                                      <span style={{ color: 'var(--text-secondary)' }}>{t('total_paid', 'Total Paid')}:</span>
-                                      <span style={{ color: isMatch ? '#10b981' : isOver ? '#ef4444' : '#f59e0b', fontWeight: 900 }}>
-                                        ₹{totalPaid.toFixed(2)} / ₹{roundedTotal.toFixed(2)}
-                                      </span>
-                                    </div>
-                                    {isMatch ? (
-                                      <div style={{ color: '#10b981', fontSize: '11px', fontWeight: 900, display: 'flex', alignItems: 'center', gap: '4px' }}>
-                                        ✓ {t('amounts_match_ready', 'Amounts match! Ready to settle.')}
-                                      </div>
-                                    ) : isUnder ? (
-                                      <div style={{ color: '#f59e0b', fontSize: '11px', fontWeight: 900 }}>
-                                        ⚠️ ₹{diff.toFixed(2)} {t('remaining_to_allocate', 'remaining to allocate')}
-                                      </div>
-                                    ) : isOver ? (
-                                      <div style={{ color: '#ef4444', fontSize: '11px', fontWeight: 900 }}>
-                                        ❌ ₹{Math.abs(diff).toFixed(2)} {t('excess_amount', 'excess amount (exceeds bill)')}
-                                      </div>
-                                    ) : (
-                                      <div style={{ color: '#f59e0b', fontSize: '11px', fontWeight: 800 }}>
-                                        Enter cash and online payment amounts
-                                      </div>
-                                    )}
-                                  </div>
-                                );
-                              })()}
-                            </div>
-                          )}
-
-                         {selectedPaymentMethod === 'credit' && (
-                           <div style={{ marginTop: '4px', display: 'flex', flexDirection: 'column', gap: '10px', textAlign: 'left' }}>
-                             {/* Compact Customer / Vendor segmented toggle */}
-                             <div style={{ display: 'flex', gap: '4px', padding: '3px', borderRadius: '9px', backgroundColor: 'var(--bg-card)', border: '1px solid var(--bg-border)' }}>
-                               <button 
-                                 type="button" 
-                                 className="btn-no-override"
-                                 onClick={() => setPartyType('customer')}
-                                 style={{ 
-                                   flex: 1, 
-                                   padding: '7px 10px', 
-                                   borderRadius: '6px', 
-                                   fontSize: '12px', 
-                                   fontWeight: 700, 
-                                   backgroundColor: partyType === 'customer' ? '#0ea5e9' : 'transparent', 
-                                   color: partyType === 'customer' ? '#ffffff' : 'var(--text-secondary)', 
-                                   border: 'none', 
-                                   cursor: 'pointer', 
-                                   transition: 'all 0.15s'
-                                 }}
-                               >
-                                 Customer
-                               </button>
-                               <button 
-                                 type="button" 
-                                 className="btn-no-override"
-                                 onClick={() => { setPartyType('vendor'); setIsSavedCustomerOpen(false); }}
-                                 style={{ 
-                                   flex: 1, 
-                                   padding: '7px 10px', 
-                                   borderRadius: '6px', 
-                                   fontSize: '12px', 
-                                   fontWeight: 700, 
-                                   backgroundColor: partyType === 'vendor' ? '#0ea5e9' : 'transparent', 
-                                   color: partyType === 'vendor' ? '#ffffff' : 'var(--text-secondary)', 
-                                   border: 'none', 
-                                   cursor: 'pointer', 
-                                   transition: 'all 0.15s'
-                                 }}
-                               >
-                                 Vendor
-                               </button>
-                             </div>
- 
-                             {partyType === 'customer' ? (
-                               <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-                                 {savedCustomers.length > 0 && (
-                                   <div ref={savedCustomerDropdownRef} style={{ position: 'relative' }}>
-                                     <button
-                                       type="button"
-                                       className="btn-no-override"
-                                       onClick={() => {
-                                         setIsSavedCustomerOpen(prev => {
-                                           if (!prev) setSavedCustomerSearch('');
-                                           return !prev;
-                                         });
-                                       }}
-                                       style={{
-                                         width: '100%',
-                                         padding: '8px 10px',
-                                         borderRadius: '8px',
-                                         border: `1px solid ${isSavedCustomerOpen ? '#0ea5e9' : 'var(--bg-border)'}`,
-                                         backgroundColor: 'var(--bg-card)',
-                                         color: selectedCustomerId ? 'var(--text-primary)' : 'var(--text-secondary)',
-                                         fontSize: '12px',
-                                         fontWeight: 600,
-                                         display: 'flex',
-                                         alignItems: 'center',
-                                         justifyContent: 'space-between',
-                                         gap: '8px',
-                                         cursor: 'pointer',
-                                         boxSizing: 'border-box',
-                                         textAlign: 'left'
-                                       }}
-                                     >
-                                       <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', flex: 1 }}>
-                                         {selectedCustomerId
-                                           ? (() => {
-                                               const sel = savedCustomers.find(c => String(c.customer_phone) === String(selectedCustomerId));
-                                               return sel ? `${sel.customer_name} (${sel.customer_phone})` : '-- Select Saved Customer --';
-                                             })()
-                                           : 'Select Saved Customer'}
-                                       </span>
-                                       <span style={{ display: 'flex', alignItems: 'center', gap: '4px', flexShrink: 0 }}>
-                                         {selectedCustomerId && (
-                                           <span
-                                             role="button"
-                                             aria-label="Clear selected customer"
-                                             onClick={(e) => {
-                                               e.stopPropagation();
-                                               setSelectedCustomerId('');
-                                               setCustomerName('');
-                                               setCustomerPhone('');
-                                             }}
-                                             style={{ display: 'inline-flex', alignItems: 'center', padding: '1px', color: 'var(--text-muted)', cursor: 'pointer' }}
-                                           >
-                                             <X size={13} />
-                                           </span>
-                                         )}
-                                         <ChevronDown size={14} style={{ color: 'var(--text-muted)', transform: isSavedCustomerOpen ? 'rotate(180deg)' : 'rotate(0deg)', transition: 'transform 0.15s' }} />
-                                       </span>
-                                     </button>
-
-                                     {isSavedCustomerOpen && (
-                                       <div
-                                         style={{
-                                           position: 'absolute',
-                                           top: 'calc(100% + 4px)',
-                                           left: 0,
-                                           right: 0,
-                                           zIndex: 80,
-                                           backgroundColor: 'var(--bg-card)',
-                                           border: '1px solid var(--bg-border)',
-                                           borderRadius: '10px',
-                                           boxShadow: '0 14px 32px rgba(0, 0, 0, 0.28)',
-                                           overflow: 'hidden',
-                                           display: 'flex',
-                                           flexDirection: 'column'
-                                         }}
-                                       >
-                                         {/* Search Box at Top */}
-                                         <div style={{ padding: '7px', borderBottom: '1px solid var(--bg-border)', backgroundColor: 'var(--bg-base)', position: 'relative' }}>
-                                           <Search size={13} style={{ position: 'absolute', left: '15px', top: '50%', transform: 'translateY(-50%)', color: 'var(--text-muted)', pointerEvents: 'none' }} />
-                                           <input
-                                             ref={savedCustomerSearchRef}
-                                             type="text"
-                                             value={savedCustomerSearch}
-                                             onChange={e => setSavedCustomerSearch(e.target.value)}
-                                             placeholder="Search name or mobile..."
-                                             style={{
-                                               width: '100%',
-                                               padding: '6px 26px 6px 28px',
-                                               borderRadius: '6px',
-                                               border: '1px solid var(--bg-border)',
-                                               backgroundColor: 'var(--bg-card)',
-                                               color: 'var(--text-primary)',
-                                               fontSize: '12px',
-                                               fontWeight: 500,
-                                               outline: 'none',
-                                               boxSizing: 'border-box'
-                                             }}
-                                           />
-                                           {savedCustomerSearch && (
-                                             <button
-                                               type="button"
-                                               onClick={() => { setSavedCustomerSearch(''); savedCustomerSearchRef.current?.focus(); }}
-                                               style={{ position: 'absolute', right: '13px', top: '50%', transform: 'translateY(-50%)', background: 'none', border: 'none', padding: 0, cursor: 'pointer', color: 'var(--text-muted)', display: 'flex' }}
-                                             >
-                                               <X size={12} />
-                                             </button>
-                                           )}
-                                         </div>
-
-                                         {/* Scrollable List showing 10-12+ customers */}
-                                         <div style={{ maxHeight: '360px', overflowY: 'auto', padding: '4px' }}>
-                                           {filteredSavedCustomers.length === 0 ? (
-                                             <div style={{ padding: '12px 10px', textAlign: 'center', fontSize: '12px', color: 'var(--text-muted)' }}>
-                                               No matching customer found
-                                             </div>
-                                           ) : (
-                                             filteredSavedCustomers.map(c => {
-                                               const isSelected = String(selectedCustomerId) === String(c.customer_phone);
-                                               return (
-                                                 <button
-                                                   key={c.customer_phone}
-                                                   type="button"
-                                                   onClick={() => {
-                                                     setSelectedCustomerId(c.customer_phone);
-                                                     setCustomerName(c.customer_name || '');
-                                                     setCustomerPhone(c.customer_phone || '');
-                                                     setSavedCustomerSearch('');
-                                                     setIsSavedCustomerOpen(false);
-                                                   }}
-                                                   style={{
-                                                     width: '100%',
-                                                     padding: '6px 8px',
-                                                     borderRadius: '6px',
-                                                     border: 'none',
-                                                     backgroundColor: isSelected ? 'rgba(14, 165, 233, 0.14)' : 'transparent',
-                                                     color: 'var(--text-primary)',
-                                                     display: 'flex',
-                                                     alignItems: 'center',
-                                                     justifyContent: 'space-between',
-                                                     gap: '8px',
-                                                     cursor: 'pointer',
-                                                     textAlign: 'left',
-                                                     fontSize: '12px',
-                                                     lineHeight: 1.25
-                                                   }}
-                                                   onMouseEnter={e => { if (!isSelected) e.currentTarget.style.backgroundColor = 'var(--bg-base)'; }}
-                                                   onMouseLeave={e => { if (!isSelected) e.currentTarget.style.backgroundColor = 'transparent'; }}
-                                                 >
-                                                   <span style={{ display: 'flex', alignItems: 'center', gap: '6px', minWidth: 0, flex: 1 }}>
-                                                     <span style={{ fontWeight: isSelected ? 700 : 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                                                       {c.customer_name}
-                                                     </span>
-                                                     <span style={{ fontSize: '11px', color: 'var(--text-muted)', fontWeight: 500, whiteSpace: 'nowrap', flexShrink: 0 }}>
-                                                       {c.customer_phone}
-                                                     </span>
-                                                   </span>
-                                                   {isSelected && <Check size={13} color="#0ea5e9" style={{ flexShrink: 0 }} />}
-                                                 </button>
-                                               );
-                                             })
-                                           )}
-                                         </div>
-                                         <div style={{ padding: '4px 10px', borderTop: '1px solid var(--bg-border)', backgroundColor: 'var(--bg-base)', fontSize: '10px', fontWeight: 600, color: 'var(--text-muted)', display: 'flex', justifyContent: 'space-between' }}>
-                                           <span>{filteredSavedCustomers.length} customer{filteredSavedCustomers.length === 1 ? '' : 's'}</span>
-                                           <span>Esc to close</span>
-                                         </div>
-                                       </div>
-                                     )}
-                                   </div>
-                                 )}
-                                 <div style={{ display: 'flex', flexDirection: 'column', gap: '3px' }}>
-                                   <label style={{ fontSize: '10px', fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.04em' }}>Customer Name</label>
-                                   <input 
-                                     placeholder="Enter customer name"
-                                     value={customerName}
-                                     onChange={e => setCustomerName(e.target.value)}
-                                     style={{ 
-                                       padding: '8px 10px', 
-                                       borderRadius: '8px', 
-                                       border: '1px solid var(--bg-border)', 
-                                       backgroundColor: 'var(--bg-card)', 
-                                       color: 'var(--text-primary)', 
-                                       fontWeight: 600, 
-                                       fontSize: '12.5px', 
-                                       outline: 'none', 
-                                       width: '100%', 
-                                       boxSizing: 'border-box'
-                                     }}
-                                   />
-                                 </div>
-                                 <div style={{ display: 'flex', flexDirection: 'column', gap: '3px' }}>
-                                   <label style={{ fontSize: '10px', fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.04em' }}>Mobile Number</label>
-                                   <input 
-                                     placeholder="Enter mobile number"
-                                     value={customerPhone}
-                                     onChange={async (e) => {
-                                       const val = e.target.value;
-                                       setCustomerPhone(val);
-                                       const match = savedCustomers.find(c => String(c.customer_phone) === val.trim());
-                                       if (match) {
-                                         setSelectedCustomerId(match.customer_phone);
-                                         if (!customerName) setCustomerName(match.customer_name);
-                                       } else {
-                                         setSelectedCustomerId('');
-                                       }
-                                       if (val.trim().length >= 10 && !match) {
-                                         try {
-                                           const res = await api.get('/credit/customers/lookup', { params: { phone: val.trim() } });
-                                           if (res.data && res.data.customer_name && !customerName) {
-                                             setCustomerName(res.data.customer_name);
-                                             toast.success(`Found customer: ${res.data.customer_name}`, { id: 'cust-lookup' });
-                                           }
-                                         } catch (err) {}
-                                       }
-                                     }}
-                                     style={{ 
-                                       padding: '8px 10px', 
-                                       borderRadius: '8px', 
-                                       border: '1px solid var(--bg-border)', 
-                                       backgroundColor: 'var(--bg-card)', 
-                                       color: 'var(--text-primary)', 
-                                       fontWeight: 600, 
-                                       fontSize: '12.5px', 
-                                       outline: 'none', 
-                                       width: '100%', 
-                                       boxSizing: 'border-box'
-                                     }}
-                                   />
-                                 </div>
-                               </div>
-                             ) : (
-                                <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-                                  <label style={{ fontSize: '10px', fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.04em' }}>Vendor</label>
-                                  {vendors.length === 0 ? (
-                                    <div style={{ color: 'var(--text-muted)', fontSize: '12px', textAlign: 'center', padding: '10px', backgroundColor: 'var(--bg-card)', borderRadius: '8px', border: '1px dashed var(--bg-border)' }}>No vendors registered.</div>
-                                  ) : (
-                                    <select 
-                                      value={selectedVendorId || ''} 
-                                      onChange={(e) => setSelectedVendorId(e.target.value)}
+                                  {isSavedCustomerOpen && (
+                                    <div
                                       style={{
-                                        padding: '8px 10px', 
-                                        borderRadius: '8px', 
-                                        border: '1px solid var(--bg-border)', 
-                                        backgroundColor: 'var(--bg-card)', 
-                                        color: 'var(--text-primary)', 
-                                        fontWeight: 600, 
-                                        fontSize: '12.5px', 
-                                        outline: 'none', 
-                                        width: '100%', 
-                                        boxSizing: 'border-box',
-                                        cursor: 'pointer'
+                                        position: 'absolute',
+                                        top: 'calc(100% + 4px)',
+                                        left: 0,
+                                        right: 0,
+                                        zIndex: 80,
+                                        backgroundColor: 'var(--bg-card)',
+                                        border: '1px solid var(--bg-border)',
+                                        borderRadius: '10px',
+                                        boxShadow: '0 14px 32px rgba(0, 0, 0, 0.28)',
+                                        overflow: 'hidden',
+                                        display: 'flex',
+                                        flexDirection: 'column'
                                       }}
                                     >
-                                      <option value="" disabled>Select Vendor</option>
-                                      {vendors.map(v => (
-                                        <option key={v.id} value={v.id}>{v.name} {v.phone ? `(${v.phone})` : ''}</option>
-                                      ))}
-                                    </select>
+                                      {/* Search Box at Top */}
+                                      <div style={{ padding: '7px', borderBottom: '1px solid var(--bg-border)', backgroundColor: 'var(--bg-base)', position: 'relative' }}>
+                                        <Search size={13} style={{ position: 'absolute', left: '15px', top: '50%', transform: 'translateY(-50%)', color: 'var(--text-muted)', pointerEvents: 'none' }} />
+                                        <input
+                                          ref={savedCustomerSearchRef}
+                                          type="text"
+                                          value={savedCustomerSearch}
+                                          onChange={e => setSavedCustomerSearch(e.target.value)}
+                                          placeholder="Search name or mobile..."
+                                          style={{
+                                            width: '100%',
+                                            padding: '6px 26px 6px 28px',
+                                            borderRadius: '6px',
+                                            border: '1px solid var(--bg-border)',
+                                            backgroundColor: 'var(--bg-card)',
+                                            color: 'var(--text-primary)',
+                                            fontSize: '12px',
+                                            fontWeight: 500,
+                                            outline: 'none',
+                                            boxSizing: 'border-box'
+                                          }}
+                                        />
+                                        {savedCustomerSearch && (
+                                          <button
+                                            type="button"
+                                            onClick={() => { setSavedCustomerSearch(''); savedCustomerSearchRef.current?.focus(); }}
+                                            style={{ position: 'absolute', right: '13px', top: '50%', transform: 'translateY(-50%)', background: 'none', border: 'none', padding: 0, cursor: 'pointer', color: 'var(--text-muted)', display: 'flex' }}
+                                          >
+                                            <X size={12} />
+                                          </button>
+                                        )}
+                                      </div>
+
+                                      {/* Scrollable List showing 10-12+ customers */}
+                                      <div style={{ maxHeight: '360px', overflowY: 'auto', padding: '4px' }}>
+                                        {filteredSavedCustomers.length === 0 ? (
+                                          <div style={{ padding: '12px 10px', textAlign: 'center', fontSize: '12px', color: 'var(--text-muted)' }}>
+                                            No matching customer found
+                                          </div>
+                                        ) : (
+                                          filteredSavedCustomers.map(c => {
+                                            const isSelected = String(selectedCustomerId) === String(c.customer_phone);
+                                            return (
+                                              <button
+                                                key={c.customer_phone}
+                                                type="button"
+                                                onClick={() => {
+                                                  setSelectedCustomerId(c.customer_phone);
+                                                  setCustomerName(c.customer_name || '');
+                                                  setCustomerPhone(c.customer_phone || '');
+                                                  setSavedCustomerSearch('');
+                                                  setIsSavedCustomerOpen(false);
+                                                }}
+                                                style={{
+                                                  width: '100%',
+                                                  padding: '6px 8px',
+                                                  borderRadius: '6px',
+                                                  border: 'none',
+                                                  backgroundColor: isSelected ? 'rgba(14, 165, 233, 0.14)' : 'transparent',
+                                                  color: 'var(--text-primary)',
+                                                  display: 'flex',
+                                                  alignItems: 'center',
+                                                  justifyContent: 'space-between',
+                                                  gap: '8px',
+                                                  cursor: 'pointer',
+                                                  textAlign: 'left',
+                                                  fontSize: '12px',
+                                                  lineHeight: 1.25
+                                                }}
+                                                onMouseEnter={e => { if (!isSelected) e.currentTarget.style.backgroundColor = 'var(--bg-base)'; }}
+                                                onMouseLeave={e => { if (!isSelected) e.currentTarget.style.backgroundColor = 'transparent'; }}
+                                              >
+                                                <span style={{ display: 'flex', alignItems: 'center', gap: '6px', minWidth: 0, flex: 1 }}>
+                                                  <span style={{ fontWeight: isSelected ? 700 : 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                                                    {c.customer_name}
+                                                  </span>
+                                                  <span style={{ fontSize: '11px', color: 'var(--text-muted)', fontWeight: 500, whiteSpace: 'nowrap', flexShrink: 0 }}>
+                                                    {c.customer_phone}
+                                                  </span>
+                                                </span>
+                                                {isSelected && <Check size={13} color="#0ea5e9" style={{ flexShrink: 0 }} />}
+                                              </button>
+                                            );
+                                          })
+                                        )}
+                                      </div>
+                                      <div style={{ padding: '4px 10px', borderTop: '1px solid var(--bg-border)', backgroundColor: 'var(--bg-base)', fontSize: '10px', fontWeight: 600, color: 'var(--text-muted)', display: 'flex', justifyContent: 'space-between' }}>
+                                        <span>{filteredSavedCustomers.length} customer{filteredSavedCustomers.length === 1 ? '' : 's'}</span>
+                                        <span>Esc to close</span>
+                                      </div>
+                                    </div>
                                   )}
                                 </div>
                               )}
-                           </div>
-                         )}
-                       </div>
-                     )}
-                  </div>
- 
-                  {user?.whatsAppBillingEnabled && selectedPaymentMethod !== 'credit' && (
-                     <div style={{ backgroundColor: 'var(--bg-card)', padding: '10px 12px', borderRadius: '10px', display: 'flex', alignItems: 'center', gap: '8px', border: '1px solid var(--bg-border)' }}>
-                        <Phone size={15} style={{ color: 'var(--text-muted)' }} />
-                        <input 
-                           placeholder="Enter Mobile No" 
-                           value={customerPhone} 
-                           onChange={(e) => setCustomerPhone(e.target.value)}
-                           style={{ border: 'none', width: '100%', outline: 'none', fontWeight: 600, fontSize: '13px', background: 'transparent', color: 'var(--text-primary)' }}
-                        />
-                     </div>
-                   )}
+                              <div style={{ display: 'flex', flexDirection: 'column', gap: '3px' }}>
+                                <label style={{ fontSize: '10px', fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.04em' }}>Customer Name</label>
+                                <input
+                                  placeholder="Enter customer name"
+                                  value={customerName}
+                                  onChange={e => setCustomerName(e.target.value)}
+                                  style={{
+                                    padding: '8px 10px',
+                                    borderRadius: '8px',
+                                    border: '1px solid var(--bg-border)',
+                                    backgroundColor: 'var(--bg-card)',
+                                    color: 'var(--text-primary)',
+                                    fontWeight: 600,
+                                    fontSize: '12.5px',
+                                    outline: 'none',
+                                    width: '100%',
+                                    boxSizing: 'border-box'
+                                  }}
+                                />
+                              </div>
+                              <div style={{ display: 'flex', flexDirection: 'column', gap: '3px' }}>
+                                <label style={{ fontSize: '10px', fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.04em' }}>Mobile Number</label>
+                                <input
+                                  placeholder="Enter mobile number"
+                                  value={customerPhone}
+                                  onChange={async (e) => {
+                                    const val = e.target.value;
+                                    setCustomerPhone(val);
+                                    const match = savedCustomers.find(c => String(c.customer_phone) === val.trim());
+                                    if (match) {
+                                      setSelectedCustomerId(match.customer_phone);
+                                      if (!customerName) setCustomerName(match.customer_name);
+                                    } else {
+                                      setSelectedCustomerId('');
+                                    }
+                                    if (val.trim().length >= 10 && !match) {
+                                      try {
+                                        const res = await api.get('/credit/customers/lookup', { params: { phone: val.trim() } });
+                                        if (res.data && res.data.customer_name && !customerName) {
+                                          setCustomerName(res.data.customer_name);
+                                          toast.success(`Found customer: ${res.data.customer_name}`, { id: 'cust-lookup' });
+                                        }
+                                      } catch (err) { }
+                                    }
+                                  }}
+                                  style={{
+                                    padding: '8px 10px',
+                                    borderRadius: '8px',
+                                    border: '1px solid var(--bg-border)',
+                                    backgroundColor: 'var(--bg-card)',
+                                    color: 'var(--text-primary)',
+                                    fontWeight: 600,
+                                    fontSize: '12.5px',
+                                    outline: 'none',
+                                    width: '100%',
+                                    boxSizing: 'border-box'
+                                  }}
+                                />
+                              </div>
+                            </div>
+                          ) : (
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                              <label style={{ fontSize: '10px', fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.04em' }}>Vendor</label>
+                              {vendors.length === 0 ? (
+                                <div style={{ color: 'var(--text-muted)', fontSize: '12px', textAlign: 'center', padding: '10px', backgroundColor: 'var(--bg-card)', borderRadius: '8px', border: '1px dashed var(--bg-border)' }}>No vendors registered.</div>
+                              ) : (
+                                <select
+                                  value={selectedVendorId || ''}
+                                  onChange={(e) => setSelectedVendorId(e.target.value)}
+                                  style={{
+                                    padding: '8px 10px',
+                                    borderRadius: '8px',
+                                    border: '1px solid var(--bg-border)',
+                                    backgroundColor: 'var(--bg-card)',
+                                    color: 'var(--text-primary)',
+                                    fontWeight: 600,
+                                    fontSize: '12.5px',
+                                    outline: 'none',
+                                    width: '100%',
+                                    boxSizing: 'border-box',
+                                    cursor: 'pointer'
+                                  }}
+                                >
+                                  <option value="" disabled>Select Vendor</option>
+                                  {vendors.map(v => (
+                                    <option key={v.id} value={v.id}>{v.name} {v.phone ? `(${v.phone})` : ''}</option>
+                                  ))}
+                                </select>
+                              )}
+                            </div>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
 
-                  <div style={{ display: 'flex', gap: '8px', flexWrap: 'nowrap' }}>
-                     {selectedPaymentMethod === 'credit' && !billData.is_paid && (
-                       <button
-                         type="button"
-                         className="btn-no-override"
-                         onClick={() => confirmPayment('credit')}
-                         style={{ flex: 1.25, padding: '10px 8px', borderRadius: '8px', backgroundColor: '#10b981', color: '#ffffff', border: 'none', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '5px', fontWeight: 700, fontSize: '12px', whiteSpace: 'nowrap' }}
-                       >
-                         <CheckCircle size={14} /> Settle (No Print)
-                       </button>
-                     )}
-                     <button onClick={printBill} style={{ flex: 1, padding: '10px 8px', borderRadius: '8px', backgroundColor: '#3b82f6', color: 'white', border: 'none', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '5px', fontWeight: 700, fontSize: '12px', whiteSpace: 'nowrap' }}>
-                        <Printer size={14} /> {!billData.is_paid ? 'Print' : 'Re-Print'}
-                     </button>
-                     {settleWithoutPrintEnabled && selectedPaymentMethod !== 'credit' && (
-                       <button onClick={settleWithoutPrint} style={{ flex: 1, padding: '10px 8px', borderRadius: '8px', backgroundColor: '#10b981', color: 'white', border: 'none', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '5px', fontWeight: 700, fontSize: '12px', whiteSpace: 'nowrap' }}>
-                          <CheckCircle size={14} /> Settle Only
-                       </button>
-                     )}
-                     {user?.whatsAppBillingEnabled && selectedPaymentMethod !== 'credit' && (
-                       <button onClick={shareViaWhatsApp} style={{ flex: 1, padding: '10px 8px', borderRadius: '8px', backgroundColor: '#22c55e', color: 'white', border: 'none', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '5px', fontWeight: 700, fontSize: '12px', whiteSpace: 'nowrap' }}>
-                          <MessageCircle size={14} /> WhatsApp
-                       </button>
-                     )}
-                 </div>
-             </div>
+                {user?.whatsAppBillingEnabled && selectedPaymentMethod !== 'credit' && (
+                  <div style={{ backgroundColor: 'var(--bg-card)', padding: '10px 12px', borderRadius: '10px', display: 'flex', alignItems: 'center', gap: '8px', border: '1px solid var(--bg-border)' }}>
+                    <Phone size={15} style={{ color: 'var(--text-muted)' }} />
+                    <input
+                      placeholder="Enter Mobile No"
+                      value={customerPhone}
+                      onChange={(e) => setCustomerPhone(e.target.value)}
+                      style={{ border: 'none', width: '100%', outline: 'none', fontWeight: 600, fontSize: '13px', background: 'transparent', color: 'var(--text-primary)' }}
+                    />
+                  </div>
+                )}
+
+                <div style={{ display: 'flex', gap: '8px', flexWrap: 'nowrap' }}>
+                  {selectedPaymentMethod === 'credit' && !billData.is_paid && (
+                    <button
+                      type="button"
+                      className="btn-no-override"
+                      onClick={() => confirmPayment('credit')}
+                      style={{ flex: 1.25, padding: '10px 8px', borderRadius: '8px', backgroundColor: '#10b981', color: '#ffffff', border: 'none', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '5px', fontWeight: 700, fontSize: '12px', whiteSpace: 'nowrap' }}
+                    >
+                      <CheckCircle size={14} /> Settle (No Print)
+                    </button>
+                  )}
+                  <button onClick={printBill} style={{ flex: 1, padding: '10px 8px', borderRadius: '8px', backgroundColor: '#3b82f6', color: 'white', border: 'none', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '5px', fontWeight: 700, fontSize: '12px', whiteSpace: 'nowrap' }}>
+                    <Printer size={14} /> {!billData.is_paid ? 'Print' : 'Re-Print'}
+                  </button>
+                  {settleWithoutPrintEnabled && selectedPaymentMethod !== 'credit' && (
+                    <button onClick={settleWithoutPrint} style={{ flex: 1, padding: '10px 8px', borderRadius: '8px', backgroundColor: '#10b981', color: 'white', border: 'none', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '5px', fontWeight: 700, fontSize: '12px', whiteSpace: 'nowrap' }}>
+                      <CheckCircle size={14} /> Settle Only
+                    </button>
+                  )}
+                  {user?.whatsAppBillingEnabled && selectedPaymentMethod !== 'credit' && (
+                    <button onClick={shareViaWhatsApp} style={{ flex: 1, padding: '10px 8px', borderRadius: '8px', backgroundColor: '#22c55e', color: 'white', border: 'none', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '5px', fontWeight: 700, fontSize: '12px', whiteSpace: 'nowrap' }}>
+                      <MessageCircle size={14} /> WhatsApp
+                    </button>
+                  )}
+                </div>
+              </div>
             </div>
           </div>
         </div>
@@ -2540,15 +2598,15 @@ const OrderModal = ({ table, onClose, initialMenu, allTables: passedTables, floo
             </p>
 
             <div style={{ display: 'flex', gap: '12px' }}>
-              <button 
-                type="button" 
+              <button
+                type="button"
                 onClick={() => setShowCancelConfirmModal(false)}
                 style={{ flex: 1, padding: '12px', borderRadius: '12px', border: '1px solid var(--bg-border)', backgroundColor: 'var(--bg-base)', color: 'var(--text-primary)', fontWeight: 800, cursor: 'pointer' }}
               >
                 Keep Order
               </button>
-              <button 
-                type="button" 
+              <button
+                type="button"
                 onClick={handleConfirmClearTable}
                 style={{ flex: 1, padding: '12px', borderRadius: '12px', border: 'none', backgroundColor: '#ef4444', color: 'white', fontWeight: 900, cursor: 'pointer' }}
               >
@@ -2656,6 +2714,16 @@ const OrderModal = ({ table, onClose, initialMenu, allTables: passedTables, floo
           </div>
         </div>
       )}
+
+      <CancelledItemsModal
+        isOpen={showCancelledItemsModal}
+        onClose={() => setShowCancelledItemsModal(false)}
+        table={table}
+        cancelledItems={cancelledItems}
+        isMarathi={isMenuMarathi}
+        onPrintCancelledKot={handlePrintCancelledKot}
+        printing={printingCancelledKot}
+      />
 
       <SwapModal isOpen={isSwapModalOpen} onClose={() => setSwapModalOpen(false)} tables={allTables} floors={passedFloors} onSwap={handleSwapTable} currentTable={table} />
     </div>

@@ -169,4 +169,80 @@ router.post('/:id/print', auth, async (req, res) => {
     }
 });
 
+// 5. Print Cancelled Order via Kitchen KOT Printer (full Cancel Order actions only)
+router.post('/:id/print-kot', auth, async (req, res) => {
+    try {
+        const { id } = req.params;
+        const dataRes = await db.query(
+            'SELECT * FROM cancelled_orders WHERE id = $1 AND hotel_id = $2',
+            [id, req.user.hotel_id]
+        );
+
+        if (dataRes.rows.length === 0) {
+            return res.status(404).json({ message: 'Cancelled order not found' });
+        }
+
+        const cancelledOrder = dataRes.rows[0];
+        const reasonLower = String(cancelledOrder.cancellation_reason || '').trim().toLowerCase();
+        const isItemRemovalOnly =
+            cancelledOrder.cancellation_type === 'item_removal' ||
+            (!cancelledOrder.cancellation_type && ['item removed from order', 'item removed', 'item quantity reduced'].includes(reasonLower));
+
+        if (isItemRemovalOnly) {
+            return res.status(400).json({ message: 'Print KOT here is only available for full cancelled orders' });
+        }
+
+        const { translatedItems } = req.body || {};
+        let items = translatedItems || [];
+        if (!items || items.length === 0) {
+            try {
+                items = JSON.parse(cancelledOrder.items_json);
+            } catch (e) {}
+        }
+        if (!items || items.length === 0) {
+            return res.status(400).json({ message: 'No items found in cancelled order' });
+        }
+
+        let printLangKot = 'en';
+        try {
+            const userRes = await db.query(
+                'SELECT app_language, menu_language, print_lang_kot FROM users WHERE id = $1',
+                [req.user.id]
+            );
+            const uRow = userRes?.rows?.[0];
+            if (uRow) {
+                const appLang = uRow.app_language || 'en';
+                const resolvedMenuLang = uRow.menu_language || (appLang === 'mr' ? 'mr' : 'en');
+                printLangKot = uRow.menu_language ? resolvedMenuLang : (appLang === 'hinglish' ? (uRow.print_lang_kot || 'en') : resolvedMenuLang);
+            }
+        } catch (_) {}
+
+        const kotItems = items.map(item => ({
+            name: item.name || 'Other',
+            quantity: parseInt(item.quantity || item.qty || 1, 10),
+            notes: ''
+        }));
+
+        const printed = printService.sendKOT({
+            hotelId: req.user.hotel_id,
+            table: cancelledOrder.table_number,
+            floor: cancelledOrder.floor || '',
+            waiter: cancelledOrder.cancelled_by || req.user.name || 'Staff',
+            items: kotItems,
+            notes: '',
+            lang: printLangKot,
+            isCancelledKot: true
+        });
+
+        if (!printed) {
+            return res.status(500).json({ message: 'Failed to send Cancel Order KOT to kitchen printer' });
+        }
+
+        res.json({ success: true, message: 'Cancelled order KOT sent to kitchen printer' });
+    } catch (err) {
+        console.error('[CANCEL ORDER PRINT KOT ERROR]', err);
+        res.status(500).json({ message: 'Failed to print cancelled order KOT', error: err.message });
+    }
+});
+
 module.exports = router;

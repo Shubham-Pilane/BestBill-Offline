@@ -254,6 +254,27 @@ const syncSchema = async () => {
                 cancellation_reason TEXT,
                 kot_status VARCHAR(50) DEFAULT 'Not Printed',
                 billing_status VARCHAR(50) DEFAULT 'Not Settled',
+                cancellation_type VARCHAR(50) DEFAULT 'full_order',
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            )`,
+            `CREATE TABLE IF NOT EXISTS cancelled_order_items (
+                id SERIAL PRIMARY KEY,
+                hotel_id INTEGER REFERENCES hotels(id) ON DELETE CASCADE,
+                order_id INTEGER NOT NULL,
+                table_id INTEGER NOT NULL,
+                order_item_id INTEGER,
+                menu_item_id INTEGER,
+                item_number INTEGER,
+                item_name VARCHAR(255) NOT NULL,
+                marathi_name VARCHAR(255),
+                cancelled_quantity INTEGER NOT NULL,
+                original_quantity INTEGER DEFAULT 0,
+                cancellation_details TEXT,
+                kot_was_printed BOOLEAN DEFAULT false,
+                kot_printed_count INTEGER DEFAULT 0,
+                kot_printed_quantity INTEGER DEFAULT 0,
+                last_kot_printed_at TIMESTAMP,
+                cancelled_by VARCHAR(255),
                 created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
             )`,
             `CREATE TABLE IF NOT EXISTS kot_logs (
@@ -305,6 +326,7 @@ const syncSchema = async () => {
             'CREATE INDEX IF NOT EXISTS idx_expenses_date ON expenses(expense_date)',
             'CREATE INDEX IF NOT EXISTS idx_cancelled_orders_hotel_id ON cancelled_orders(hotel_id)',
             'CREATE INDEX IF NOT EXISTS idx_cancelled_orders_date ON cancelled_orders(cancel_date)',
+            'CREATE INDEX IF NOT EXISTS idx_cancelled_order_items_order_id ON cancelled_order_items(order_id)',
             'CREATE INDEX IF NOT EXISTS idx_kot_logs_hotel_date ON kot_logs(hotel_id, kot_date)',
             'CREATE UNIQUE INDEX IF NOT EXISTS idx_unique_recipes ON recipes(hotel_id, product_id)',
             'CREATE UNIQUE INDEX IF NOT EXISTS idx_unique_recipe_items ON recipe_items(recipe_id, inventory_item_id)'
@@ -488,6 +510,28 @@ const syncSchema = async () => {
         if (db.sqliteDb) {
             try {
                 db.sqliteDb.exec(`
+                    CREATE TABLE IF NOT EXISTS cancelled_order_items (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT,
+                        hotel_id INTEGER,
+                        order_id INTEGER NOT NULL,
+                        table_id INTEGER NOT NULL,
+                        order_item_id INTEGER,
+                        menu_item_id INTEGER,
+                        item_number INTEGER,
+                        item_name TEXT NOT NULL,
+                        marathi_name TEXT,
+                        cancelled_quantity INTEGER NOT NULL,
+                        original_quantity INTEGER DEFAULT 0,
+                        cancellation_details TEXT,
+                        kot_was_printed BOOLEAN DEFAULT 0,
+                        kot_printed_count INTEGER DEFAULT 0,
+                        kot_printed_quantity INTEGER DEFAULT 0,
+                        last_kot_printed_at TIMESTAMP,
+                        cancelled_by TEXT,
+                        created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+                    )
+                `);
+                db.sqliteDb.exec(`
                     CREATE TABLE IF NOT EXISTS section_menus (
                         id INTEGER PRIMARY KEY AUTOINCREMENT, 
                         hotel_id INTEGER, 
@@ -495,6 +539,28 @@ const syncSchema = async () => {
                         menu_number INTEGER DEFAULT 1, 
                         created_at DATETIME DEFAULT CURRENT_TIMESTAMP, 
                         UNIQUE (hotel_id, section_name)
+                    )
+                `);
+                db.sqliteDb.exec(`
+                    CREATE TABLE IF NOT EXISTS cancelled_order_items (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT,
+                        hotel_id INTEGER,
+                        order_id INTEGER NOT NULL,
+                        table_id INTEGER NOT NULL,
+                        order_item_id INTEGER,
+                        menu_item_id INTEGER,
+                        item_number INTEGER,
+                        item_name TEXT NOT NULL,
+                        marathi_name TEXT,
+                        cancelled_quantity INTEGER NOT NULL,
+                        original_quantity INTEGER DEFAULT 0,
+                        cancellation_details TEXT,
+                        kot_was_printed BOOLEAN DEFAULT 0,
+                        kot_printed_count INTEGER DEFAULT 0,
+                        kot_printed_quantity INTEGER DEFAULT 0,
+                        last_kot_printed_at TIMESTAMP,
+                        cancelled_by TEXT,
+                        created_at DATETIME DEFAULT CURRENT_TIMESTAMP
                     )
                 `);
                 db.sqliteDb.exec(`
@@ -508,6 +574,28 @@ const syncSchema = async () => {
                     )
                 `);
                 db.sqliteDb.exec(`
+                    CREATE TABLE IF NOT EXISTS cancelled_order_items (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT,
+                        hotel_id INTEGER,
+                        order_id INTEGER NOT NULL,
+                        table_id INTEGER NOT NULL,
+                        order_item_id INTEGER,
+                        menu_item_id INTEGER,
+                        item_number INTEGER,
+                        item_name TEXT NOT NULL,
+                        marathi_name TEXT,
+                        cancelled_quantity INTEGER NOT NULL,
+                        original_quantity INTEGER DEFAULT 0,
+                        cancellation_details TEXT,
+                        kot_was_printed BOOLEAN DEFAULT 0,
+                        kot_printed_count INTEGER DEFAULT 0,
+                        kot_printed_quantity INTEGER DEFAULT 0,
+                        last_kot_printed_at TIMESTAMP,
+                        cancelled_by TEXT,
+                        created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+                    )
+                `);
+                db.sqliteDb.exec(`
                     CREATE TABLE IF NOT EXISTS table_sections (
                         id INTEGER PRIMARY KEY AUTOINCREMENT,
                         hotel_id INTEGER,
@@ -515,6 +603,28 @@ const syncSchema = async () => {
                         sort_order INTEGER,
                         created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
                         UNIQUE (hotel_id, section_name)
+                    )
+                `);
+                db.sqliteDb.exec(`
+                    CREATE TABLE IF NOT EXISTS cancelled_order_items (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT,
+                        hotel_id INTEGER,
+                        order_id INTEGER NOT NULL,
+                        table_id INTEGER NOT NULL,
+                        order_item_id INTEGER,
+                        menu_item_id INTEGER,
+                        item_number INTEGER,
+                        item_name TEXT NOT NULL,
+                        marathi_name TEXT,
+                        cancelled_quantity INTEGER NOT NULL,
+                        original_quantity INTEGER DEFAULT 0,
+                        cancellation_details TEXT,
+                        kot_was_printed BOOLEAN DEFAULT 0,
+                        kot_printed_count INTEGER DEFAULT 0,
+                        kot_printed_quantity INTEGER DEFAULT 0,
+                        last_kot_printed_at TIMESTAMP,
+                        cancelled_by TEXT,
+                        created_at DATETIME DEFAULT CURRENT_TIMESTAMP
                     )
                 `);
                 db.sqliteDb.exec(`
@@ -683,7 +793,11 @@ const syncSchema = async () => {
                         ['total_amount', 'NUMERIC DEFAULT 0'],
                         ['cancellation_reason', 'TEXT'],
                         ['kot_status', "TEXT DEFAULT 'Not Printed'"],
-                        ['billing_status', "TEXT DEFAULT 'Not Settled'"]
+                        ['billing_status', "TEXT DEFAULT 'Not Settled'"],
+                        ['cancellation_type', "TEXT DEFAULT 'full_order'"]
+                    ],
+                    cancelled_order_items: [
+                        ['kot_printed_quantity', 'INTEGER DEFAULT 0']
                     ],
                     table_sections: [
                         ['sort_order', 'INTEGER']
@@ -695,7 +809,29 @@ const syncSchema = async () => {
                     if (existingCols.length === 0) continue;
                     for (const [colName, colDef] of requiredCols) {
                         if (!existingCols.includes(colName)) {
-                            db.sqliteDb.exec(`ALTER TABLE ${tableName} ADD COLUMN ${colName} ${colDef}`);
+                            db.sqliteDb.exec(`
+                    CREATE TABLE IF NOT EXISTS cancelled_order_items (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT,
+                        hotel_id INTEGER,
+                        order_id INTEGER NOT NULL,
+                        table_id INTEGER NOT NULL,
+                        order_item_id INTEGER,
+                        menu_item_id INTEGER,
+                        item_number INTEGER,
+                        item_name TEXT NOT NULL,
+                        marathi_name TEXT,
+                        cancelled_quantity INTEGER NOT NULL,
+                        original_quantity INTEGER DEFAULT 0,
+                        cancellation_details TEXT,
+                        kot_was_printed BOOLEAN DEFAULT 0,
+                        kot_printed_count INTEGER DEFAULT 0,
+                        kot_printed_quantity INTEGER DEFAULT 0,
+                        last_kot_printed_at TIMESTAMP,
+                        cancelled_by TEXT,
+                        created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+                    )
+                `);
+                db.sqliteDb.exec(`ALTER TABLE ${tableName} ADD COLUMN ${colName} ${colDef}`);
                             console.log(`[MIGRATION] Added ${colName} column to ${tableName}`);
                         }
                     }
@@ -715,6 +851,28 @@ const syncSchema = async () => {
                         db.sqliteDb.exec('BEGIN TRANSACTION');
                         db.sqliteDb.exec('DROP TABLE IF EXISTS tables_new');
                         db.sqliteDb.exec(`
+                    CREATE TABLE IF NOT EXISTS cancelled_order_items (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT,
+                        hotel_id INTEGER,
+                        order_id INTEGER NOT NULL,
+                        table_id INTEGER NOT NULL,
+                        order_item_id INTEGER,
+                        menu_item_id INTEGER,
+                        item_number INTEGER,
+                        item_name TEXT NOT NULL,
+                        marathi_name TEXT,
+                        cancelled_quantity INTEGER NOT NULL,
+                        original_quantity INTEGER DEFAULT 0,
+                        cancellation_details TEXT,
+                        kot_was_printed BOOLEAN DEFAULT 0,
+                        kot_printed_count INTEGER DEFAULT 0,
+                        kot_printed_quantity INTEGER DEFAULT 0,
+                        last_kot_printed_at TIMESTAMP,
+                        cancelled_by TEXT,
+                        created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+                    )
+                `);
+                db.sqliteDb.exec(`
                             CREATE TABLE tables_new (
                                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                                 hotel_id INTEGER REFERENCES hotels(id) ON DELETE CASCADE,
@@ -728,6 +886,28 @@ const syncSchema = async () => {
                             )
                         `);
                         db.sqliteDb.exec(`
+                    CREATE TABLE IF NOT EXISTS cancelled_order_items (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT,
+                        hotel_id INTEGER,
+                        order_id INTEGER NOT NULL,
+                        table_id INTEGER NOT NULL,
+                        order_item_id INTEGER,
+                        menu_item_id INTEGER,
+                        item_number INTEGER,
+                        item_name TEXT NOT NULL,
+                        marathi_name TEXT,
+                        cancelled_quantity INTEGER NOT NULL,
+                        original_quantity INTEGER DEFAULT 0,
+                        cancellation_details TEXT,
+                        kot_was_printed BOOLEAN DEFAULT 0,
+                        kot_printed_count INTEGER DEFAULT 0,
+                        kot_printed_quantity INTEGER DEFAULT 0,
+                        last_kot_printed_at TIMESTAMP,
+                        cancelled_by TEXT,
+                        created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+                    )
+                `);
+                db.sqliteDb.exec(`
                             INSERT INTO tables_new (id, hotel_id, table_number, capacity, status, created_at, floor, menu_number)
                             SELECT id, hotel_id, table_number, COALESCE(capacity, 4), COALESCE(status, 'available'), created_at, COALESCE(NULLIF(floor, ''), 'Floor 1'), COALESCE(menu_number, 1)
                             FROM tables
@@ -747,6 +927,28 @@ const syncSchema = async () => {
                 // Normalize legacy NULL values on newly added columns so WHERE clauses match cleanly
                 try {
                     db.sqliteDb.exec(`
+                    CREATE TABLE IF NOT EXISTS cancelled_order_items (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT,
+                        hotel_id INTEGER,
+                        order_id INTEGER NOT NULL,
+                        table_id INTEGER NOT NULL,
+                        order_item_id INTEGER,
+                        menu_item_id INTEGER,
+                        item_number INTEGER,
+                        item_name TEXT NOT NULL,
+                        marathi_name TEXT,
+                        cancelled_quantity INTEGER NOT NULL,
+                        original_quantity INTEGER DEFAULT 0,
+                        cancellation_details TEXT,
+                        kot_was_printed BOOLEAN DEFAULT 0,
+                        kot_printed_count INTEGER DEFAULT 0,
+                        kot_printed_quantity INTEGER DEFAULT 0,
+                        last_kot_printed_at TIMESTAMP,
+                        cancelled_by TEXT,
+                        created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+                    )
+                `);
+                db.sqliteDb.exec(`
                         UPDATE categories SET is_deleted = 0 WHERE is_deleted IS NULL;
                         UPDATE categories SET menu_number = 1 WHERE menu_number IS NULL;
                         UPDATE menu_items SET is_deleted = 0 WHERE is_deleted IS NULL;
@@ -786,6 +988,28 @@ const syncSchema = async () => {
                 }
                 try {
                     db.sqliteDb.exec(`
+                    CREATE TABLE IF NOT EXISTS cancelled_order_items (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT,
+                        hotel_id INTEGER,
+                        order_id INTEGER NOT NULL,
+                        table_id INTEGER NOT NULL,
+                        order_item_id INTEGER,
+                        menu_item_id INTEGER,
+                        item_number INTEGER,
+                        item_name TEXT NOT NULL,
+                        marathi_name TEXT,
+                        cancelled_quantity INTEGER NOT NULL,
+                        original_quantity INTEGER DEFAULT 0,
+                        cancellation_details TEXT,
+                        kot_was_printed BOOLEAN DEFAULT 0,
+                        kot_printed_count INTEGER DEFAULT 0,
+                        kot_printed_quantity INTEGER DEFAULT 0,
+                        last_kot_printed_at TIMESTAMP,
+                        cancelled_by TEXT,
+                        created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+                    )
+                `);
+                db.sqliteDb.exec(`
                         UPDATE bills SET cash_amount = final_amount WHERE (cash_amount IS NULL OR cash_amount = 0) AND (online_amount IS NULL OR online_amount = 0) AND LOWER(payment_method) = 'cash';
                         UPDATE bills SET online_amount = final_amount WHERE (cash_amount IS NULL OR cash_amount = 0) AND (online_amount IS NULL OR online_amount = 0) AND LOWER(payment_method) IN ('upi', 'online', 'card');
                         UPDATE bills SET online_amount = CASE WHEN final_amount <= 0 THEN 0 WHEN cash_amount > final_amount THEN 0 ELSE ROUND(final_amount - cash_amount, 2) END, cash_amount = CASE WHEN final_amount <= 0 THEN 0 WHEN cash_amount > final_amount THEN final_amount ELSE cash_amount END WHERE LOWER(payment_method) = 'partial' AND ROUND(COALESCE(cash_amount, 0) + COALESCE(online_amount, 0), 2) != ROUND(final_amount, 2);
