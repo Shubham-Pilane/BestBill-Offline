@@ -23,7 +23,7 @@ router.post('/verify-passcode', auth, (req, res) => {
   if (String(passcode).trim() === REQUIRED_PASSCODE) {
     return res.json({ success: true, message: 'Passcode verified successfully' });
   } else {
-    return res.status(401).json({ success: false, message: 'Invalid Passcode. Access Denied.' });
+    return res.status(400).json({ success: false, message: 'Invalid Passcode. Access Denied.' });
   }
 });
 
@@ -67,7 +67,7 @@ router.post('/config', auth, async (req, res) => {
 
   // Validate Passcode
   if (String(passcode).trim() !== REQUIRED_PASSCODE) {
-    return res.status(401).json({ message: 'Invalid Passcode! Permission denied.' });
+    return res.status(400).json({ message: 'Invalid Passcode! Permission denied.' });
   }
 
   try {

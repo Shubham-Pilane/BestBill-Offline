@@ -117,14 +117,17 @@ api.interceptors.response.use(
 
     const status = error.response?.status;
     const data = error.response?.data;
+    const reqUrl = String(originalRequest?.url || '');
+    const isNonSessionEndpoint = reqUrl.includes('/cloud-sync/') || reqUrl.includes('/guest/');
     const isRevokedOrExpired =
-      status === 401 ||
+      (status === 401 && !isNonSessionEndpoint) ||
       (status === 403 &&
         (data?.message === 'SERVICE_BLOCKED' ||
           data?.message === 'PLAN_EXPIRED' ||
           data?.message === 'OFFLINE_SUSPENDED'));
 
     if (isRevokedOrExpired) {
+      const hadToken = Boolean(localStorage.getItem('token') || localStorage.getItem('user'));
       const type = data?.message || 'SERVICE_BLOCKED';
       const reason = data?.reason || 'Session expired or access revoked. Contact Support: 9822401802';
       localStorage.setItem('revoked_type', type);
@@ -132,10 +135,11 @@ api.interceptors.response.use(
       localStorage.removeItem('token');
       localStorage.removeItem('user');
 
-      if (window.location.protocol === 'file:' || window.location.href.includes('#')) {
+      if (hadToken) {
+        window.dispatchEvent(new CustomEvent('bestbill-auth-revoked'));
+      }
+      if (window.location.hash !== '#/login') {
         window.location.hash = '#/login';
-      } else {
-        window.location.href = '/login';
       }
     }
     return Promise.reject(error);
